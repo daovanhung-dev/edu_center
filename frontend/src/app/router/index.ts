@@ -17,6 +17,7 @@ import StudentAiChatPage from '@/modules/student/pages/StudentAiChatPage.vue'
 import StaffTimesheetsPage from '@/modules/staff/pages/StaffTimesheetsPage.vue'
 import AdminTimesheetsPage from '@/modules/admin/pages/AdminTimesheetsPage.vue'
 import ParentFeedbackInboxPage from '@/modules/admin/pages/ParentFeedbackInboxPage.vue'
+import AdminMonthlySummaryPage from '@/modules/admin/pages/AdminMonthlySummaryPage.vue'
 import ParentFeedbackPage from '@/modules/auth/pages/ParentFeedbackPage.vue'
 import { useAuthStore } from '@/stores/auth.store'
 import { useAppErrorStore } from '@/stores/app-error.store'
@@ -35,6 +36,7 @@ const router = createRouter({
     { path: '/admin/classes', component: AppLayout, children: [{ path: '', component: ClassesPage, meta: { requiresAuth: true, adminOnly: true } }] },
     { path: '/admin/classes/:classId', component: AppLayout, children: [{ path: '', component: ClassDetailPage, meta: { requiresAuth: true, adminOnly: true } }] },
     { path: '/admin/sessions', component: AppLayout, children: [{ path: '', component: SessionsPage, meta: { requiresAuth: true, adminOnly: true } }] },
+    { path: '/admin/monthly-summary', component: AppLayout, children: [{ path: '', component: AdminMonthlySummaryPage, meta: { requiresAuth: true, adminOnly: true } }] },
     { path: '/admin/timesheets', component: AppLayout, children: [{ path: '', component: AdminTimesheetsPage, meta: { requiresAuth: true, adminOnly: true } }] },
     { path: '/admin/parent-feedback', component: AppLayout, children: [{ path: '', name: 'admin-parent-feedback', component: ParentFeedbackInboxPage, meta: { requiresAuth: true, adminOnly: true } }] },
     { path: '/staff/sessions', component: AppLayout, children: [{ path: '', component: StaffSessionsPage, meta: { requiresAuth: true, staffOnly: true } }] },

@@ -1,0 +1,400 @@
+import type { AttendanceStatus, SessionStatus } from '@/shared/types/domain'
+import { getBusinessDateKey } from '@/shared/utils/session-calendar'
+
+export interface MonthlySummaryClassInfo {
+  id: string
+  code: string | null
+  name: string
+}
+
+export interface MonthlySummaryStaffInfo {
+  id: string
+  staff_code: string | null
+  full_name: string
+}
+
+export interface MonthlySummarySession {
+  id: string
+  class_id: string
+  status: SessionStatus
+  scheduled_start_at: string
+  classes?: MonthlySummaryClassInfo | MonthlySummaryClassInfo[] | null
+}
+
+export interface MonthlySummaryAttendance {
+  id?: string
+  status: AttendanceStatus | null
+  homework_score?: number | null
+}
+
+export interface MonthlySummaryRosterRow {
+  session_id: string
+  student_id: string
+  students?: { id: string; student_code: string | null; full_name: string } | Array<{ id: string; student_code: string | null; full_name: string }> | null
+  student_attendances?: MonthlySummaryAttendance | MonthlySummaryAttendance[] | null
+}
+
+export interface MonthlySummaryMembership {
+  class_id: string
+  student_id: string
+  start_date: string
+  end_date: string | null
+  status?: 'ACTIVE' | 'INACTIVE' | 'ARCHIVED'
+  students?: { id: string; student_code: string | null; full_name: string } | Array<{ id: string; student_code: string | null; full_name: string }> | null
+  classes?: MonthlySummaryClassInfo | MonthlySummaryClassInfo[] | null
+}
+
+export interface MonthlySummaryStaffAssignment {
+  session_id: string
+  staff_id: string
+  staff?: MonthlySummaryStaffInfo | MonthlySummaryStaffInfo[] | null
+}
+
+export interface MonthlySummaryStudentRate {
+  id: string
+  class_id: string
+  student_id: string
+  monthly_fee: number | string
+}
+
+export interface MonthlySummaryStaffRate {
+  id: string
+  class_id: string
+  staff_id: string
+  session_fee: number | string
+}
+
+export interface MonthlyFinanceEntry {
+  id: string
+  direction: 'INCOME' | 'EXPENSE'
+  entry_type: 'MANUAL' | 'TUITION_PAYMENT' | 'STAFF_PAYMENT'
+  category: string
+  amount: number | string
+  transaction_date: string
+  payment_method: 'CASH' | 'BANK_TRANSFER' | 'OTHER' | null
+  description: string | null
+  class_id: string | null
+  student_id: string | null
+  staff_id: string | null
+  student_rate_id: string | null
+  staff_rate_id: string | null
+  archived_at?: string | null
+  classes?: MonthlySummaryClassInfo | MonthlySummaryClassInfo[] | null
+  students?: { id: string; student_code: string | null; full_name: string } | Array<{ id: string; student_code: string | null; full_name: string }> | null
+  staff?: MonthlySummaryStaffInfo | MonthlySummaryStaffInfo[] | null
+}
+
+export interface MonthlySummaryStudentFee {
+  rateId: string | null
+  classId: string
+  classCode: string | null
+  className: string
+  studentId: string
+  studentCode: string | null
+  studentName: string
+  monthlyFee: number | null
+  eligibleSessionCount: number
+  totalSessionCount: number
+  amountDue: number | null
+  amountPaid: number
+  balance: number | null
+}
+
+export interface MonthlySummaryStaffPay {
+  rateId: string | null
+  classId: string
+  classCode: string | null
+  className: string
+  staffId: string
+  staffCode: string | null
+  staffName: string
+  sessionCount: number
+  sessionFee: number | null
+  amountDue: number | null
+  amountPaid: number
+  balance: number | null
+}
+
+export interface MonthlySummaryClass {
+  id: string
+  code: string | null
+  name: string
+  completedSessionCount: number
+  attendanceCounts: Record<AttendanceStatus, number>
+  attendanceRate: number | null
+  homeworkScoreAverage: number | null
+  homeworkScoreCount: number
+}
+
+export interface MonthlySummary {
+  monthKey: string
+  sessionCounts: Record<SessionStatus, number>
+  plannedClassCount: number
+  plannedStudentCount: number
+  completedClassCount: number
+  attendedStudentCount: number
+  attendanceCounts: Record<AttendanceStatus, number>
+  attendanceRosterCount: number
+  attendanceRecordedCount: number
+  attendanceCoverageRate: number | null
+  attendanceRate: number | null
+  classes: MonthlySummaryClass[]
+  studentFees: MonthlySummaryStudentFee[]
+  staffPays: MonthlySummaryStaffPay[]
+  financeEntries: MonthlyFinanceEntry[]
+  incomeTotal: number
+  expenseTotal: number
+  financeBalance: number
+  tuitionDueTotal: number
+  tuitionPaidTotal: number
+  staffDueTotal: number
+  staffPaidTotal: number
+}
+
+const SESSION_STATUSES: SessionStatus[] = ['SCHEDULED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED']
+const ATTENDANCE_STATUSES: AttendanceStatus[] = ['PRESENT', 'LATE', 'ABSENT', 'EXCUSED']
+
+function emptyCounts<T extends string>(values: readonly T[]): Record<T, number> {
+  return Object.fromEntries(values.map((value) => [value, 0])) as Record<T, number>
+}
+
+function one<T>(value: T | T[] | null | undefined): T | null {
+  return Array.isArray(value) ? value[0] ?? null : value ?? null
+}
+
+function attendanceRows(value: MonthlySummaryRosterRow['student_attendances']): MonthlySummaryAttendance[] {
+  if (Array.isArray(value)) return value
+  return value ? [value] : []
+}
+
+function inclusiveMonthEnd(monthKey: string): string {
+  const [year, month] = monthKey.split('-').map(Number)
+  const date = new Date(Date.UTC(year, month, 0))
+  return date.toISOString().slice(0, 10)
+}
+
+function countPayments(entries: readonly MonthlyFinanceEntry[], rateId: string | null, type: 'TUITION' | 'STAFF'): number {
+  if (!rateId) return 0
+  return entries.reduce((total, entry) => {
+    if (entry.archived_at) return total
+    if (type === 'TUITION' && entry.student_rate_id !== rateId) return total
+    if (type === 'STAFF' && entry.staff_rate_id !== rateId) return total
+    return total + Number(entry.amount)
+  }, 0)
+}
+
+export function getMonthlySummaryMonthBounds(monthKey: string) {
+  const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(monthKey)
+  if (!match) throw new RangeError(`Invalid month: ${monthKey}`)
+
+  const year = Number(match[1])
+  const month = Number(match[2])
+  if (year < 1) throw new RangeError(`Invalid month: ${monthKey}`)
+  const nextMonth = new Date(Date.UTC(year, month, 1))
+  const nextYear = String(nextMonth.getUTCFullYear()).padStart(4, '0')
+  const nextMonthNumber = String(nextMonth.getUTCMonth() + 1).padStart(2, '0')
+  const nextMonthKey = `${nextYear}-${nextMonthNumber}`
+
+  return {
+    startInclusive: new Date(`${monthKey}-01T00:00:00+07:00`).toISOString(),
+    endExclusive: new Date(`${nextMonthKey}-01T00:00:00+07:00`).toISOString(),
+  }
+}
+
+export function buildMonthlySummary(
+  monthKey: string,
+  sessions: readonly MonthlySummarySession[],
+  rosterRows: readonly MonthlySummaryRosterRow[],
+  memberships: readonly MonthlySummaryMembership[] = [],
+  staffAssignments: readonly MonthlySummaryStaffAssignment[] = [],
+  studentRates: readonly MonthlySummaryStudentRate[] = [],
+  staffRates: readonly MonthlySummaryStaffRate[] = [],
+  paymentEntries: readonly MonthlyFinanceEntry[] = [],
+  monthEntries: readonly MonthlyFinanceEntry[] = paymentEntries,
+): MonthlySummary {
+  const sessionCounts = emptyCounts(SESSION_STATUSES)
+  const attendanceCounts = emptyCounts(ATTENDANCE_STATUSES)
+  const sessionById = new Map(sessions.map((session) => [session.id, session]))
+  const classMeta = new Map<string, MonthlySummaryClassInfo>()
+  const plannedClassIds = new Set<string>()
+  const plannedStudentIds = new Set<string>()
+  const completedClassIds = new Set<string>()
+  const attendedStudentIds = new Set<string>()
+  const completedRosterKeys = new Set<string>()
+  const classAttendance = new Map<string, Record<AttendanceStatus, number>>()
+  const classHomework = new Map<string, { total: number; count: number }>()
+  let attendanceRosterCount = 0
+  let attendanceRecordedCount = 0
+
+  for (const session of sessions) {
+    sessionCounts[session.status] += 1
+    const info = one(session.classes) ?? { id: session.class_id, code: null, name: 'Lớp chưa đặt tên' }
+    classMeta.set(session.class_id, info)
+    if (session.status !== 'CANCELLED') plannedClassIds.add(session.class_id)
+  }
+  for (const membership of memberships) {
+    const info = one(membership.classes) ?? { id: membership.class_id, code: null, name: 'Lớp chưa đặt tên' }
+    classMeta.set(membership.class_id, info)
+  }
+
+  for (const row of rosterRows) {
+    const session = sessionById.get(row.session_id)
+    if (!session || session.status === 'CANCELLED') continue
+    plannedStudentIds.add(row.student_id)
+    if (session.status !== 'COMPLETED') continue
+
+    const rosterKey = `${session.id}:${row.student_id}`
+    if (completedRosterKeys.has(rosterKey)) continue
+    completedRosterKeys.add(rosterKey)
+    completedClassIds.add(session.class_id)
+    attendanceRosterCount += 1
+    const statuses = classAttendance.get(session.class_id) ?? emptyCounts(ATTENDANCE_STATUSES)
+    classAttendance.set(session.class_id, statuses)
+
+    const attendance = attendanceRows(row.student_attendances)[0]
+    if (!attendance) continue
+    attendanceRecordedCount += 1
+    if (attendance.status) {
+      attendanceCounts[attendance.status] += 1
+      statuses[attendance.status] += 1
+      if (attendance.status === 'PRESENT' || attendance.status === 'LATE') attendedStudentIds.add(row.student_id)
+    }
+    if (attendance.homework_score !== null && attendance.homework_score !== undefined) {
+      const current = classHomework.get(session.class_id) ?? { total: 0, count: 0 }
+      current.total += Number(attendance.homework_score)
+      current.count += 1
+      classHomework.set(session.class_id, current)
+    }
+  }
+
+  const classes: MonthlySummaryClass[] = [...classMeta.values()]
+    .map((info) => {
+      const statuses = classAttendance.get(info.id) ?? emptyCounts(ATTENDANCE_STATUSES)
+      const attended = statuses.PRESENT + statuses.LATE
+      const denominator = attended + statuses.ABSENT
+      const homework = classHomework.get(info.id) ?? { total: 0, count: 0 }
+      return {
+        ...info,
+        completedSessionCount: sessions.filter((session) => session.class_id === info.id && session.status === 'COMPLETED').length,
+        attendanceCounts: statuses,
+        attendanceRate: denominator ? attended / denominator : null,
+        homeworkScoreAverage: homework.count ? homework.total / homework.count : null,
+        homeworkScoreCount: homework.count,
+      }
+    })
+    .sort((left, right) => (left.code ?? left.name).localeCompare(right.code ?? right.name, 'vi'))
+
+  const monthStart = `${monthKey}-01`
+  const monthEnd = inclusiveMonthEnd(monthKey)
+  const nonCancelledSessions = sessions.filter((session) => session.status !== 'CANCELLED')
+  const studentRateByKey = new Map(studentRates.map((rate) => [`${rate.class_id}:${rate.student_id}`, rate]))
+  const studentFees = [...new Map(memberships.map((membership) => [`${membership.class_id}:${membership.student_id}`, membership])).values()]
+    .filter((membership) => (membership.status === undefined || membership.status === 'ACTIVE' || Boolean(membership.end_date))
+      && membership.start_date <= monthEnd && (!membership.end_date || membership.end_date >= monthStart))
+    .map((membership) => {
+      const classInfo = classMeta.get(membership.class_id) ?? one(membership.classes) ?? { id: membership.class_id, code: null, name: 'Lớp chưa đặt tên' }
+      const studentInfo = one(membership.students)
+      const rate = studentRateByKey.get(`${membership.class_id}:${membership.student_id}`)
+      const activeIntervals = memberships.filter((candidate) => candidate.class_id === membership.class_id && candidate.student_id === membership.student_id
+        && (candidate.status === undefined || candidate.status === 'ACTIVE' || Boolean(candidate.end_date)))
+      const classSessions = nonCancelledSessions.filter((session) => session.class_id === membership.class_id)
+      const eligibleSessionCount = classSessions.filter((session) => {
+        const businessDate = getBusinessDateKey(session.scheduled_start_at)
+        return activeIntervals.some((interval) => interval.start_date <= businessDate && (!interval.end_date || interval.end_date >= businessDate))
+      }).length
+      const monthlyFee = rate ? Number(rate.monthly_fee) : null
+      const amountDue = monthlyFee === null
+        ? null
+        : classSessions.length
+          ? Math.round(monthlyFee * eligibleSessionCount / classSessions.length)
+          : 0
+      const amountPaid = countPayments(paymentEntries, rate?.id ?? null, 'TUITION')
+      return {
+        rateId: rate?.id ?? null,
+        classId: membership.class_id,
+        classCode: classInfo.code,
+        className: classInfo.name,
+        studentId: membership.student_id,
+        studentCode: studentInfo?.student_code ?? null,
+        studentName: studentInfo?.full_name ?? 'Học sinh',
+        monthlyFee,
+        eligibleSessionCount,
+        totalSessionCount: classSessions.length,
+        amountDue,
+        amountPaid,
+        balance: amountDue === null ? null : Math.max(0, amountDue - amountPaid),
+      }
+    })
+    .sort((left, right) => `${left.classCode ?? ''}:${left.studentName}`.localeCompare(`${right.classCode ?? ''}:${right.studentName}`, 'vi'))
+
+  const staffPairAssignments = new Map<string, { classId: string; staffId: string; staff: MonthlySummaryStaffInfo | null; assignedSessions: Set<string>; completedSessions: Set<string> }>()
+  for (const assignment of staffAssignments) {
+    const session = sessionById.get(assignment.session_id)
+    if (!session || session.status === 'CANCELLED') continue
+    const key = `${session.class_id}:${assignment.staff_id}`
+    const pair = staffPairAssignments.get(key) ?? {
+      classId: session.class_id,
+      staffId: assignment.staff_id,
+      staff: one(assignment.staff),
+      assignedSessions: new Set<string>(),
+      completedSessions: new Set<string>(),
+    }
+    pair.assignedSessions.add(session.id)
+    if (session.status === 'COMPLETED') pair.completedSessions.add(session.id)
+    staffPairAssignments.set(key, pair)
+  }
+  const staffRateByKey = new Map(staffRates.map((rate) => [`${rate.class_id}:${rate.staff_id}`, rate]))
+  const staffPays: MonthlySummaryStaffPay[] = [...staffPairAssignments.values()]
+    .map((pair) => {
+      const classInfo = classMeta.get(pair.classId) ?? { id: pair.classId, code: null, name: 'Lớp chưa đặt tên' }
+      const rate = staffRateByKey.get(`${pair.classId}:${pair.staffId}`)
+      const sessionFee = rate ? Number(rate.session_fee) : null
+      const amountDue = sessionFee === null ? null : sessionFee * pair.completedSessions.size
+      const amountPaid = countPayments(paymentEntries, rate?.id ?? null, 'STAFF')
+      return {
+        rateId: rate?.id ?? null,
+        classId: pair.classId,
+        classCode: classInfo.code,
+        className: classInfo.name,
+        staffId: pair.staffId,
+        staffCode: pair.staff?.staff_code ?? null,
+        staffName: pair.staff?.full_name ?? 'Nhân sự',
+        sessionCount: pair.completedSessions.size,
+        sessionFee,
+        amountDue,
+        amountPaid,
+        balance: amountDue === null ? null : Math.max(0, amountDue - amountPaid),
+      }
+    })
+    .sort((left, right) => `${left.classCode ?? ''}:${left.staffName}`.localeCompare(`${right.classCode ?? ''}:${right.staffName}`, 'vi'))
+
+  const activeMonthEntries = monthEntries.filter((entry) => !entry.archived_at)
+  const incomeTotal = activeMonthEntries.filter((entry) => entry.direction === 'INCOME').reduce((sum, entry) => sum + Number(entry.amount), 0)
+  const expenseTotal = activeMonthEntries.filter((entry) => entry.direction === 'EXPENSE').reduce((sum, entry) => sum + Number(entry.amount), 0)
+  const rateDenominator = attendanceCounts.PRESENT + attendanceCounts.LATE + attendanceCounts.ABSENT
+  const rateNumerator = attendanceCounts.PRESENT + attendanceCounts.LATE
+  return {
+    monthKey,
+    sessionCounts,
+    plannedClassCount: plannedClassIds.size,
+    plannedStudentCount: plannedStudentIds.size,
+    completedClassCount: completedClassIds.size,
+    attendedStudentCount: attendedStudentIds.size,
+    attendanceCounts,
+    attendanceRosterCount,
+    attendanceRecordedCount,
+    attendanceCoverageRate: attendanceRosterCount ? attendanceRecordedCount / attendanceRosterCount : null,
+    attendanceRate: rateDenominator ? rateNumerator / rateDenominator : null,
+    classes,
+    studentFees,
+    staffPays,
+    financeEntries: [...activeMonthEntries].sort((left, right) => right.transaction_date.localeCompare(left.transaction_date)),
+    incomeTotal,
+    expenseTotal,
+    financeBalance: incomeTotal - expenseTotal,
+    tuitionDueTotal: studentFees.reduce((sum, row) => sum + (row.amountDue ?? 0), 0),
+    tuitionPaidTotal: studentFees.reduce((sum, row) => sum + row.amountPaid, 0),
+    staffDueTotal: staffPays.reduce((sum, row) => sum + (row.amountDue ?? 0), 0),
+    staffPaidTotal: staffPays.reduce((sum, row) => sum + row.amountPaid, 0),
+  }
+}

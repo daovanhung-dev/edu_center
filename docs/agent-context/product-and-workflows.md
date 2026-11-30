@@ -91,6 +91,14 @@ Học sinh chỉ xem learning result của mình theo chính sách dữ liệu; 
 - Admin kết thúc buổi đang `IN_PROGRESS` hoặc chốt buổi `SCHEDULED` đủ điều kiện cùng attendance và quyết định công theo từng teacher: `true` tạo/đưa timesheet sang `APPROVED`; `false` không tạo công và nếu đã `APPROVED` thì chuyển sang `REVOKED` kèm lý do/người/thời điểm. Với buổi `COMPLETED`, RPC legacy `admin_set_completed_session_timesheets` chỉ cập nhật lựa chọn công và timesheet, không ghi lại attendance. Admin có thể đổi lại quyết định; event audit giữ lịch sử dù metadata thu hồi hiện tại được xóa khi công được khôi phục. Không thêm caller mới; thay bằng Edge Function khi luồng này được sửa.
 - Đây là workflow xác nhận công dạy theo buổi, không ghi giờ vào/ra, không tính payroll và không tạo giao dịch tài chính.
 
+## Tổng kết tháng
+
+- Admin/ROOT_ADMIN dùng `/admin/monthly-summary`, mặc định tháng hiện tại, có thể chọn tháng khác. Ngày buổi và khoản tiền được quy về tháng/ngày theo `Asia/Ho_Chi_Minh`.
+- Chuyên cần, phân bố trạng thái và điểm BTVN chỉ tính roster của buổi `COMPLETED`; tỷ lệ chuyên cần là `(PRESENT + LATE) / (PRESENT + LATE + ABSENT)`, còn `EXCUSED` hiển thị riêng. Điểm BTVN trung bình dùng các điểm không null thang 0–10.
+- Lương theo nhân sự/lớp đếm mỗi phân công trong buổi `COMPLETED` một lần, nhân với mức trả mỗi buổi đã nhập. Học phí là mức tháng theo học sinh/lớp, phân bổ theo tỷ lệ số buổi không hủy trong khoảng membership hiệu lực trên tổng số buổi không hủy của lớp. Tháng mới có thể sao chép mức tháng trước; mức được lưu riêng theo tháng và không thay đổi kỳ cũ.
+- Thanh toán học phí/lương hỗ trợ nhiều lần. Ghi nhận thanh toán tạo dòng thu/chi theo ngày giao dịch; số đã thu/trả được trừ khỏi số phải thu/trả. Khoản thủ công có ngày, hướng, danh mục, số tiền, nội dung và liên kết tùy chọn tới lớp/nhân sự; sửa hoặc archive đều được audit. Tổng thu/chi là giao dịch thực tế có ngày trong tháng, không cộng số phải thu/phải trả dự kiến.
+- Frontend đọc qua Data API/RLS, phân trang; thay đổi tài chính gọi Edge Function `admin-monthly-finance` có kiểm tra Admin/ROOT_ADMIN và transaction, không gọi RPC. Mức tiền và giao dịch nằm trong bảng mới `monthly_finance_*`; ClassMonth, tuition, payroll, accounting cũ không được mở lại. Trang không xuất file.
+
 ## Ngoài phạm vi
 
-Không khôi phục ClassMonth vận hành hoặc UI/API cho học phí, payroll, accounting, báo cáo thống kê, notification, nhóm quyền động hay vai trò Parent chỉ vì bảng/migration/tài liệu lịch sử còn tồn tại. Chỉ mở rộng khi người dùng yêu cầu rõ. Trước thao tác production, xác minh target, migration, backup và workflow trực tiếp; báo cáo QA cũ không thay thế xác minh đó.
+Không khôi phục workflow ClassMonth, payroll hoặc accounting cũ chỉ vì bảng/migration/tài liệu lịch sử còn tồn tại. Quy tắc này không áp dụng cho bảng tài chính tháng chuyên biệt được yêu cầu cho `/admin/monthly-summary`. Trước thao tác production, xác minh target, migration, backup và workflow trực tiếp; báo cáo QA cũ không thay thế xác minh đó.

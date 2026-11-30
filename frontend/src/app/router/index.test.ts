@@ -67,6 +67,8 @@ describe('authentication route guard', () => {
     expect(router.currentRoute.value.path).toBe('/staff/timesheets')
     await router.push('/admin/classes?case=teacher')
     expect(router.currentRoute.value.path).toBe('/staff/sessions')
+    await router.push('/admin/monthly-summary?case=teacher')
+    expect(router.currentRoute.value.path).toBe('/staff/sessions')
   })
 
   it('forces incomplete teachers into their profile and fails closed when it cannot be read', async () => {
@@ -91,6 +93,8 @@ describe('authentication route guard', () => {
     await router.push('/staff/timesheets?case=student')
     expect(router.currentRoute.value.path).toBe('/student/schedule')
     await router.push('/admin/classes?case=student')
+    expect(router.currentRoute.value.path).toBe('/student/schedule')
+    await router.push('/admin/monthly-summary?case=student')
     expect(router.currentRoute.value.path).toBe('/student/schedule')
   })
 
@@ -141,6 +145,7 @@ describe('authentication route guard', () => {
 
   it('registers continuous class and student profile routes, not retired modules', () => {
     expect(router.resolve('/admin/classes/class-1').matched.some((record) => record.path === '/admin/classes/:classId')).toBe(true)
+    expect(router.resolve('/admin/monthly-summary').matched.some((record) => record.path === '/admin/monthly-summary')).toBe(true)
     expect(router.resolve('/admin/students/student-1').matched.some((record) => record.path === '/admin/students/:studentId')).toBe(true)
     expect(router.resolve('/admin/timesheets').matched.some((record) => record.path === '/admin/timesheets')).toBe(true)
     expect(router.resolve('/admin/parent-feedback').matched.some((record) => record.path === '/admin/parent-feedback')).toBe(true)

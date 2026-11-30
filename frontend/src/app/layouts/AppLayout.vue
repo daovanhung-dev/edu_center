@@ -26,6 +26,7 @@ const links = computed(() => {
     { to: '/admin/staff', label: 'Nhân sự', icon: 'staff' },
     { to: '/admin/classes', label: 'Lớp và lịch', icon: 'classes' },
     { to: '/admin/sessions', label: 'Buổi học', icon: 'sessions' },
+    { to: '/admin/monthly-summary', label: 'Tổng kết tháng', icon: 'results' },
     { to: '/admin/timesheets', label: 'Duyệt công', icon: 'timesheets' },
   ]
 })
@@ -34,6 +35,7 @@ const pageTitle = computed(() => {
   if (/\/admin\/students\/[^/]+/.test(path)) return 'Hồ sơ học sinh'
   if (/\/admin\/classes\/[^/]+/.test(path)) return 'Chi tiết lớp'
   if (path === '/admin/parent-feedback') return 'Phản hồi từ phụ huynh'
+  if (path === '/admin/monthly-summary') return 'Tổng kết tháng'
   if (path === '/student/review') return 'Xem lại bài cũ'
   if (path === '/student/ai') return 'Hỏi AI'
   return links.value.find((link) => path.startsWith(link.to))?.label || roleLabel.value

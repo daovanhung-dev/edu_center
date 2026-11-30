@@ -27,9 +27,9 @@ Với mọi tác vụ coding, test hoặc sửa lỗi, luôn dùng Chrome để 
 
 ## Phạm vi sản phẩm hiện hành
 
-HVC_EDU quản lý hồ sơ học sinh/giáo viên, lớp và membership theo ngày, lịch lặp, buổi học theo ngày, kết quả học tập liên tục, video bài học và yêu cầu chấm công theo buổi. Vai trò hoạt động là `ROOT_ADMIN`, `ADMIN`, `TEACHER`, `STUDENT`; `ASSISTANT` và `PARENT` là vai trò lịch sử.
+HVC_EDU quản lý hồ sơ học sinh/giáo viên, lớp và membership theo ngày, lịch lặp, buổi học theo ngày, kết quả học tập liên tục, video bài học, yêu cầu chấm công theo buổi và tổng kết hoạt động/chuyên cần theo tháng cho Admin. Vai trò hoạt động là `ROOT_ADMIN`, `ADMIN`, `TEACHER`, `STUDENT`; `ASSISTANT` và `PARENT` là vai trò lịch sử.
 
-ClassMonth, học phí, payroll, kế toán và một số module cũ vẫn có thể tồn tại trong migration/database hoặc tài liệu lịch sử. Việc tồn tại không có nghĩa app hiện hành có UI/API/quyền cho chúng. Xem [phạm vi và luồng nghiệp vụ](product-and-workflows.md) trước khi thêm tính năng thuộc nhóm này.
+ClassMonth, payroll, kế toán cũ và một số module lịch sử vẫn có thể tồn tại trong migration/database. Trang Tổng kết tháng dùng bảng `monthly_finance_*` riêng để quản lý mức tháng và dòng tiền; điều đó không mở lại workflow cũ. Xem [phạm vi và luồng nghiệp vụ](product-and-workflows.md) trước khi mở rộng.
 
 ## Dữ liệu và an toàn
 

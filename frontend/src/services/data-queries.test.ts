@@ -22,8 +22,11 @@ vi.mock('./supabase', () => ({
           return query
         },
         eq(...args: unknown[]) { mockState.calls.push({ table, method: 'eq', args }); return query },
+        gte(...args: unknown[]) { mockState.calls.push({ table, method: 'gte', args }); return query },
         in(...args: unknown[]) { mockState.calls.push({ table, method: 'in', args }); return query },
         lte(...args: unknown[]) { mockState.calls.push({ table, method: 'lte', args }); return query },
+        lt(...args: unknown[]) { mockState.calls.push({ table, method: 'lt', args }); return query },
+        is(...args: unknown[]) { mockState.calls.push({ table, method: 'is', args }); return query },
         or(...args: unknown[]) { mockState.calls.push({ table, method: 'or', args }); return query },
         order(...args: unknown[]) { mockState.calls.push({ table, method: 'order', args }); return query },
         range(...args: [number, number]) { query.rangeArgs = args; mockState.calls.push({ table, method: 'range', args }); return query },
@@ -42,7 +45,7 @@ vi.mock('./supabase', () => ({
   },
 }))
 
-import { getClassActiveRosterSize, getClassRosterForExport, getMyAttendance, getMySessions, getMyTimesheets, getParentFeedbackDetail, getParentFeedbackList, getSessionAttendanceSummaries, getSessionStudents, getStudentCurrentClasses, getStudentHistory, getStudentIntakeDuplicateIdentities, getStudentsCurrentClassSummaries, getTimesheets } from './data-queries'
+import { getClassActiveRosterSize, getClassRosterForExport, getMonthlySummary, getMyAttendance, getMySessions, getMyTimesheets, getParentFeedbackDetail, getParentFeedbackList, getSessionAttendanceSummaries, getSessionStudents, getStudentCurrentClasses, getStudentHistory, getStudentIntakeDuplicateIdentities, getStudentsCurrentClassSummaries, getTimesheets } from './data-queries'
 
 const assignedStaffRelation = 'staff!session_staff_staff_id_fkey('
 
@@ -141,6 +144,40 @@ describe('session staff PostgREST relations', () => {
 
     const selection = mockState.selections.find((item) => item.table === 'sessions')
     expect(selection?.columns).toContain(assignedStaffRelation)
+  })
+})
+
+describe('monthly summary query', () => {
+  beforeEach(() => {
+    mockState.selections.length = 0
+    mockState.calls.length = 0
+    mockState.responses = {}
+    mockState.rpcCalls.length = 0
+  })
+
+  it('reads the selected Ho Chi Minh month and roster attendance through paginated Data API queries', async () => {
+    mockState.responses.sessions = [
+      { id: 'qa-session-completed', class_id: 'qa-class-1', status: 'COMPLETED', scheduled_start_at: '2026-02-01T10:00:00+07:00', classes: { id: 'qa-class-1', code: 'QA-1', name: 'QA Toán' } },
+      { id: 'qa-session-cancelled', class_id: 'qa-class-2', status: 'CANCELLED', scheduled_start_at: '2026-02-02T10:00:00+07:00', classes: { id: 'qa-class-2', code: 'QA-2', name: 'QA English' } },
+    ]
+    mockState.responses.session_students = [
+      { session_id: 'qa-session-completed', student_id: 'qa-student-1', student_attendances: [{ id: 'qa-attendance', status: 'PRESENT' }] },
+    ]
+
+    const summary = await getMonthlySummary('2026-02')
+
+    expect(summary.sessionCounts).toEqual({ SCHEDULED: 0, IN_PROGRESS: 0, COMPLETED: 1, CANCELLED: 1 })
+    expect(summary.attendanceCounts.PRESENT).toBe(1)
+    expect(mockState.calls).toContainEqual({ table: 'sessions', method: 'gte', args: ['scheduled_start_at', '2026-01-31T17:00:00.000Z'] })
+    expect(mockState.calls).toContainEqual({ table: 'sessions', method: 'lt', args: ['scheduled_start_at', '2026-02-28T17:00:00.000Z'] })
+    expect(mockState.selections.find((item) => item.table === 'session_students')?.columns)
+      .toBe('session_id,student_id,students(id,student_code,full_name),student_attendances(id,status,homework_score)')
+    expect(mockState.calls).not.toContainEqual(expect.objectContaining({ table: 'session_students', method: 'in', args: expect.arrayContaining([expect.arrayContaining(['qa-session-cancelled'])]) }))
+    expect(mockState.selections.find((item) => item.table === 'session_staff')?.columns).toBe('session_id,staff_id,staff!session_staff_staff_id_fkey(id,staff_code,full_name)')
+    expect(mockState.selections.some((item) => item.table === 'monthly_finance_student_rates')).toBe(true)
+    expect(mockState.selections.some((item) => item.table === 'monthly_finance_staff_rates')).toBe(true)
+    expect(mockState.selections.some((item) => item.table === 'monthly_finance_entries')).toBe(true)
+    expect(mockState.rpcCalls).toEqual([])
   })
 })
 

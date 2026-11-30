@@ -12,6 +12,7 @@ const adminPaths = [
   ['/admin/staff', 'staff'],
   ['/admin/classes', 'classes'],
   ['/admin/sessions', 'sessions'],
+  ['/admin/monthly-summary', 'monthly-summary'],
   ['/admin/timesheets', 'timesheets'],
 ] as const
 
@@ -50,6 +51,7 @@ describe('AppLayout route view lifecycle', () => {
       staff: vi.fn(),
       classes: vi.fn(),
       sessions: vi.fn(),
+      'monthly-summary': vi.fn(),
       timesheets: vi.fn(),
     }
     const router = createRouter({

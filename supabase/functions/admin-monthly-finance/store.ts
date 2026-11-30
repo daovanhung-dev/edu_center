@@ -1,0 +1,415 @@
+import postgres from "npm:postgres@3.4.7";
+import type { Sql, TransactionSql } from "npm:postgres@3.4.7";
+import type { MonthlyFinanceInput, MonthlyFinanceResult } from "./types.ts";
+
+interface CodedError extends Error {
+  code?: string;
+}
+
+interface RateRow {
+  id: string;
+  class_id: string;
+  student_id?: string;
+  staff_id?: string;
+  monthly_fee?: string | number;
+  session_fee?: string | number;
+}
+
+interface DueRow {
+  amount_due: string | number;
+  amount_paid: string | number;
+}
+
+interface EntryRow {
+  id: string;
+  entry_type: string;
+  [key: string]: unknown;
+}
+
+function codedError(code: string): CodedError {
+  return Object.assign(new Error(code), { code });
+}
+
+function databaseUrl(): string {
+  const value = Deno.env.get("SUPABASE_DB_URL");
+  if (!value) throw codedError("SUPABASE_DB_URL_MISSING");
+  return value;
+}
+
+function monthParts(monthKey: string) {
+  const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(monthKey);
+  if (!match) throw codedError("INVALID_INPUT");
+  return { year: Number(match[1]), month: Number(match[2]) };
+}
+
+function previousMonth(monthKey: string) {
+  const { year, month } = monthParts(monthKey);
+  const date = new Date(Date.UTC(year, month - 2, 1));
+  return { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1 };
+}
+
+async function setActorContext(tx: TransactionSql, actorUserId: string) {
+  await tx`
+    select
+      set_config('request.jwt.claim.sub', ${actorUserId}, true),
+      set_config('request.jwt.claim.role', 'authenticated', true)
+  `;
+}
+
+async function authorize(tx: TransactionSql, actorUserId: string) {
+  await setActorContext(tx, actorUserId);
+  const rows = await tx<{ allowed: boolean }[]>`
+    select exists (
+      select 1 from public.profiles
+      where user_id = ${actorUserId}::uuid
+        and status = 'ACTIVE'
+        and role in ('ADMIN', 'ROOT_ADMIN')
+    ) as allowed
+  `;
+  if (rows[0]?.allowed !== true) throw codedError("FORBIDDEN");
+}
+
+async function writeAudit(
+  tx: TransactionSql,
+  actorUserId: string,
+  action: string,
+  entityType: string,
+  entityId: string | null,
+  oldData: unknown,
+  newData: unknown,
+  reason: string,
+) {
+  const oldJson = oldData == null ? null : tx.json(oldData as Parameters<typeof tx.json>[0]);
+  const newJson = newData == null ? null : tx.json(newData as Parameters<typeof tx.json>[0]);
+  await tx`
+    select public.write_audit(
+      ${actorUserId}::uuid,
+      ${action},
+      ${entityType},
+      ${entityId}::uuid,
+      ${oldJson}::jsonb,
+      ${newJson}::jsonb,
+      ${reason}
+    )
+  `;
+}
+
+async function currentEntry(tx: TransactionSql, id: string): Promise<EntryRow | null> {
+  const rows = await tx<{ entry: EntryRow }[]>`
+    select to_jsonb(entry) as entry
+    from public.monthly_finance_entries entry
+    where entry.id = ${id}::uuid and entry.archived_at is null
+    for update
+  `;
+  return rows[0]?.entry ?? null;
+}
+
+async function assertMonthlyMembership(
+  tx: TransactionSql,
+  classId: string,
+  studentId: string,
+  year: number,
+  month: number,
+) {
+  const rows = await tx<{ id: string }[]>`
+    select id from public.class_memberships
+    where class_id = ${classId}::uuid
+      and student_id = ${studentId}::uuid
+      and start_date < ((make_date(${year}, ${month}, 1) + interval '1 month')::date)
+      and coalesce(end_date, 'infinity'::date) >= make_date(${year}, ${month}, 1)
+      and (status = 'ACTIVE' or end_date is not null)
+    limit 1
+    for key share
+  `;
+  if (!rows[0]) throw codedError("STUDENT_NOT_IN_CLASS_MONTH");
+}
+
+async function assertMonthlyStaffAssignment(
+  tx: TransactionSql,
+  classId: string,
+  staffId: string,
+  year: number,
+  month: number,
+) {
+  const rows = await tx<{ allowed: boolean }[]>`
+    select exists (
+      select 1
+      from public.session_staff ss
+      join public.sessions s on s.id = ss.session_id
+      where s.class_id = ${classId}::uuid
+        and ss.staff_id = ${staffId}::uuid
+        and s.scheduled_start_at >= (make_date(${year}, ${month}, 1)::timestamp at time zone 'Asia/Ho_Chi_Minh')
+        and s.scheduled_start_at < ((make_date(${year}, ${month}, 1) + interval '1 month')::timestamp at time zone 'Asia/Ho_Chi_Minh')
+      union all
+      select 1
+      from public.class_schedules cs
+      join public.class_schedule_staff css on css.schedule_id = cs.id
+      where cs.class_id = ${classId}::uuid
+        and cs.status = 'ACTIVE'
+        and css.staff_id = ${staffId}::uuid
+    ) as allowed
+  `;
+  if (rows[0]?.allowed !== true) throw codedError("STAFF_NOT_ASSIGNED_TO_CLASS");
+}
+
+export function createMonthlyFinanceStore(sql: Sql = postgres(databaseUrl(), {
+  max: 1,
+  idle_timeout: 20,
+  connect_timeout: 10,
+  prepare: false,
+})): {
+  copyPreviousMonth(monthKey: string, actorUserId: string): Promise<MonthlyFinanceResult>;
+  saveStudentRate(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
+  saveStaffRate(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
+  recordPayment(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
+  createEntry(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
+  updateEntry(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
+  archiveEntry(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
+} {
+  return {
+    async copyPreviousMonth(monthKey, actorUserId) {
+      const target = monthParts(monthKey);
+      const source = previousMonth(monthKey);
+      return await sql.begin(async (tx) => {
+        await authorize(tx, actorUserId);
+        const studentRows = await tx<{ id: string }[]>`
+          insert into public.monthly_finance_student_rates(class_id, student_id, year, month, monthly_fee, created_by)
+          select class_id, student_id, ${target.year}, ${target.month}, monthly_fee, ${actorUserId}::uuid
+          from public.monthly_finance_student_rates
+          where year = ${source.year} and month = ${source.month}
+          on conflict (class_id, student_id, year, month) do nothing
+          returning id
+        `;
+        const staffRows = await tx<{ id: string }[]>`
+          insert into public.monthly_finance_staff_rates(class_id, staff_id, year, month, session_fee, created_by)
+          select class_id, staff_id, ${target.year}, ${target.month}, session_fee, ${actorUserId}::uuid
+          from public.monthly_finance_staff_rates
+          where year = ${source.year} and month = ${source.month}
+          on conflict (class_id, staff_id, year, month) do nothing
+          returning id
+        `;
+        await writeAudit(tx, actorUserId, "MONTHLY_FINANCE_COPY_PREVIOUS", "monthly_finance_month", null, null, {
+          month_key: monthKey,
+          copied_student_rates: studentRows.length,
+          copied_staff_rates: staffRows.length,
+        }, "Admin copied finance rates from the previous month.");
+        return { copied_student_rates: studentRows.length, copied_staff_rates: staffRows.length };
+      });
+    },
+
+    async saveStudentRate(input, actorUserId) {
+      const { year, month } = monthParts(input.month_key!);
+      return await sql.begin(async (tx) => {
+        await authorize(tx, actorUserId);
+        await assertMonthlyMembership(tx, input.class_id!, input.student_id!, year, month);
+        const before = await tx<{ row: Record<string, unknown> }[]>`
+          select to_jsonb(rate) as row from public.monthly_finance_student_rates rate
+          where class_id = ${input.class_id!}::uuid and student_id = ${input.student_id!}::uuid
+            and year = ${year} and month = ${month} for update
+        `;
+        const rows = await tx<{ row: Record<string, unknown> }[]>`
+          insert into public.monthly_finance_student_rates(class_id, student_id, year, month, monthly_fee, created_by)
+          values (${input.class_id!}::uuid, ${input.student_id!}::uuid, ${year}, ${month}, ${input.monthly_fee!}, ${actorUserId}::uuid)
+          on conflict (class_id, student_id, year, month) do update set monthly_fee = excluded.monthly_fee
+          returning to_jsonb(monthly_finance_student_rates) as row
+        `;
+        const row = rows[0]?.row;
+        if (!row) throw codedError("FINANCE_RATE_SAVE_FAILED");
+        await writeAudit(tx, actorUserId, "MONTHLY_TUITION_RATE_SAVE", "monthly_finance_student_rates", String(row.id), before[0]?.row ?? null, row, "Admin saved monthly tuition rate.");
+        return { saved: true };
+      });
+    },
+
+    async saveStaffRate(input, actorUserId) {
+      const { year, month } = monthParts(input.month_key!);
+      return await sql.begin(async (tx) => {
+        await authorize(tx, actorUserId);
+        await assertMonthlyStaffAssignment(tx, input.class_id!, input.staff_id!, year, month);
+        const before = await tx<{ row: Record<string, unknown> }[]>`
+          select to_jsonb(rate) as row from public.monthly_finance_staff_rates rate
+          where class_id = ${input.class_id!}::uuid and staff_id = ${input.staff_id!}::uuid
+            and year = ${year} and month = ${month} for update
+        `;
+        const rows = await tx<{ row: Record<string, unknown> }[]>`
+          insert into public.monthly_finance_staff_rates(class_id, staff_id, year, month, session_fee, created_by)
+          values (${input.class_id!}::uuid, ${input.staff_id!}::uuid, ${year}, ${month}, ${input.session_fee!}, ${actorUserId}::uuid)
+          on conflict (class_id, staff_id, year, month) do update set session_fee = excluded.session_fee
+          returning to_jsonb(monthly_finance_staff_rates) as row
+        `;
+        const row = rows[0]?.row;
+        if (!row) throw codedError("FINANCE_RATE_SAVE_FAILED");
+        await writeAudit(tx, actorUserId, "MONTHLY_STAFF_RATE_SAVE", "monthly_finance_staff_rates", String(row.id), before[0]?.row ?? null, row, "Admin saved monthly staff session rate.");
+        return { saved: true };
+      });
+    },
+
+    async recordPayment(input, actorUserId) {
+      return await sql.begin(async (tx) => {
+        await authorize(tx, actorUserId);
+        const type = input.target_type!;
+        let rate: RateRow | undefined;
+        let due: DueRow | undefined;
+        if (type === "TUITION") {
+          const rateRows = await tx<RateRow[]>`
+            select id, class_id, student_id, monthly_fee from public.monthly_finance_student_rates
+            where id = ${input.target_id!}::uuid for update
+          `;
+          rate = rateRows[0];
+          if (!rate) throw codedError("TUITION_RATE_NOT_FOUND");
+          const dueRows = await tx<DueRow[]>`
+            with month_sessions as (
+              select s.id, (s.scheduled_start_at at time zone 'Asia/Ho_Chi_Minh')::date as business_date
+              from public.sessions s
+              where s.class_id = ${rate.class_id}::uuid
+                and s.status <> 'CANCELLED'
+                and s.scheduled_start_at >= (make_date((select year from public.monthly_finance_student_rates where id = ${rate.id}::uuid), (select month from public.monthly_finance_student_rates where id = ${rate.id}::uuid), 1)::timestamp at time zone 'Asia/Ho_Chi_Minh')
+                and s.scheduled_start_at < ((make_date((select year from public.monthly_finance_student_rates where id = ${rate.id}::uuid), (select month from public.monthly_finance_student_rates where id = ${rate.id}::uuid), 1) + interval '1 month')::timestamp at time zone 'Asia/Ho_Chi_Minh')
+            ), counts as (
+              select count(*)::numeric as total,
+                count(*) filter (where exists (
+                  select 1 from public.class_memberships membership
+                  where membership.class_id = ${rate.class_id}::uuid
+                    and membership.student_id = ${rate.student_id!}::uuid
+                    and membership.start_date <= month_sessions.business_date
+                    and coalesce(membership.end_date, 'infinity'::date) >= month_sessions.business_date
+                    and (membership.status = 'ACTIVE' or membership.end_date is not null)
+                ))::numeric as eligible
+              from month_sessions
+            ), paid as (
+              select coalesce(sum(amount), 0)::bigint as amount_paid
+              from public.monthly_finance_entries
+              where student_rate_id = ${rate.id}::uuid and archived_at is null
+            )
+            select case when counts.total = 0 then 0::bigint
+              else round(${Number(rate.monthly_fee)}::numeric * counts.eligible / counts.total)::bigint end as amount_due,
+              paid.amount_paid
+            from counts cross join paid
+          `;
+          due = dueRows[0];
+        } else {
+          const rateRows = await tx<RateRow[]>`
+            select id, class_id, staff_id, session_fee from public.monthly_finance_staff_rates
+            where id = ${input.target_id!}::uuid for update
+          `;
+          rate = rateRows[0];
+          if (!rate) throw codedError("STAFF_RATE_NOT_FOUND");
+          const dueRows = await tx<DueRow[]>`
+            with earned as (
+              select count(distinct s.id)::numeric as session_count
+              from public.sessions s
+              join public.session_staff ss on ss.session_id = s.id and ss.staff_id = ${rate.staff_id!}::uuid
+              where s.class_id = ${rate.class_id}::uuid
+                and s.status = 'COMPLETED'
+                and s.scheduled_start_at >= (make_date((select year from public.monthly_finance_staff_rates where id = ${rate.id}::uuid), (select month from public.monthly_finance_staff_rates where id = ${rate.id}::uuid), 1)::timestamp at time zone 'Asia/Ho_Chi_Minh')
+                and s.scheduled_start_at < ((make_date((select year from public.monthly_finance_staff_rates where id = ${rate.id}::uuid), (select month from public.monthly_finance_staff_rates where id = ${rate.id}::uuid), 1) + interval '1 month')::timestamp at time zone 'Asia/Ho_Chi_Minh')
+            ), paid as (
+              select coalesce(sum(amount), 0)::bigint as amount_paid
+              from public.monthly_finance_entries
+              where staff_rate_id = ${rate.id}::uuid and archived_at is null
+            )
+            select (earned.session_count * ${Number(rate.session_fee)}::numeric)::bigint as amount_due,
+              paid.amount_paid from earned cross join paid
+          `;
+          due = dueRows[0];
+        }
+
+        const amountDue = Number(due?.amount_due ?? 0);
+        const amountPaid = Number(due?.amount_paid ?? 0);
+        const outstanding = Math.max(0, amountDue - amountPaid);
+        if (outstanding <= 0) throw codedError("NO_OUTSTANDING_BALANCE");
+        if (input.amount! > outstanding) throw codedError("PAYMENT_EXCEEDS_BALANCE");
+
+        const isTuition = type === "TUITION";
+        const result = await tx<{ id: string }[]>`
+          insert into public.monthly_finance_entries(
+            direction, entry_type, category, amount, transaction_date, payment_method,
+            description, class_id, student_id, staff_id, student_rate_id, staff_rate_id, created_by
+          )
+          values (
+            ${isTuition ? "INCOME" : "EXPENSE"}::public.transaction_direction,
+            ${isTuition ? "TUITION_PAYMENT" : "STAFF_PAYMENT"},
+            ${isTuition ? "Học phí" : "Lương buổi"},
+            ${input.amount!}, ${input.transaction_date!}::date, ${input.payment_method!}::public.payment_method,
+            ${isTuition ? "Thu học phí tháng" : "Trả lương buổi tháng"},
+            ${rate.class_id}::uuid, ${isTuition ? rate.student_id! : null}::uuid,
+            ${isTuition ? null : rate.staff_id!}::uuid, ${isTuition ? rate.id : null}::uuid,
+            ${isTuition ? null : rate.id}::uuid, ${actorUserId}::uuid
+          ) returning id
+        `;
+        const entryId = result[0]?.id;
+        if (!entryId) throw codedError("PAYMENT_SAVE_FAILED");
+        await writeAudit(tx, actorUserId, "MONTHLY_FINANCE_PAYMENT", "monthly_finance_entries", entryId, null, {
+          id: entryId,
+          direction: isTuition ? "INCOME" : "EXPENSE",
+          amount: input.amount,
+          target_type: type,
+          target_id: input.target_id,
+        }, "Admin recorded a partial monthly finance payment.");
+        return { entry_id: entryId, saved: true };
+      });
+    },
+
+    async createEntry(input, actorUserId) {
+      return await sql.begin(async (tx) => {
+        await authorize(tx, actorUserId);
+        const rows = await tx<{ id: string }[]>`
+          insert into public.monthly_finance_entries(
+            direction, entry_type, category, amount, transaction_date, payment_method,
+            description, class_id, staff_id, created_by
+          ) values (
+            ${input.direction!}::public.transaction_direction, 'MANUAL', ${input.category!}, ${input.amount!},
+            ${input.transaction_date!}::date, ${input.payment_method ?? null}::public.payment_method,
+            ${input.description ?? null}, ${input.class_id ?? null}::uuid, ${input.staff_id ?? null}::uuid,
+            ${actorUserId}::uuid
+          ) returning id
+        `;
+        const id = rows[0]?.id;
+        if (!id) throw codedError("FINANCE_ENTRY_SAVE_FAILED");
+        await writeAudit(tx, actorUserId, "MONTHLY_FINANCE_ENTRY_CREATE", "monthly_finance_entries", id, null, input, "Admin created a manual finance entry.");
+        return { entry_id: id, saved: true };
+      });
+    },
+
+    async updateEntry(input, actorUserId) {
+      return await sql.begin(async (tx) => {
+        await authorize(tx, actorUserId);
+        const before = await currentEntry(tx, input.id!);
+        if (!before) throw codedError("FINANCE_ENTRY_NOT_FOUND");
+        if (before.entry_type !== "MANUAL") throw codedError("AUTO_FINANCE_ENTRY_IMMUTABLE");
+        const rows = await tx<{ row: Record<string, unknown> }[]>`
+          update public.monthly_finance_entries set
+            direction = ${input.direction!}::public.transaction_direction,
+            category = ${input.category!}, amount = ${input.amount!},
+            transaction_date = ${input.transaction_date!}::date,
+            payment_method = ${input.payment_method ?? null}::public.payment_method,
+            description = ${input.description ?? null}, class_id = ${input.class_id ?? null}::uuid,
+            staff_id = ${input.staff_id ?? null}::uuid, updated_by = ${actorUserId}::uuid
+          where id = ${input.id!}::uuid and entry_type = 'MANUAL' and archived_at is null
+          returning to_jsonb(monthly_finance_entries) as row
+        `;
+        const row = rows[0]?.row;
+        if (!row) throw codedError("FINANCE_ENTRY_NOT_FOUND");
+        await writeAudit(tx, actorUserId, "MONTHLY_FINANCE_ENTRY_UPDATE", "monthly_finance_entries", input.id!, before, row, "Admin updated a manual finance entry.");
+        return { entry_id: input.id!, saved: true };
+      });
+    },
+
+    async archiveEntry(input, actorUserId) {
+      return await sql.begin(async (tx) => {
+        await authorize(tx, actorUserId);
+        const before = await currentEntry(tx, input.id!);
+        if (!before) throw codedError("FINANCE_ENTRY_NOT_FOUND");
+        const rows = await tx<{ row: Record<string, unknown> }[]>`
+          update public.monthly_finance_entries set archived_at = now(), archived_by = ${actorUserId}::uuid,
+            updated_by = ${actorUserId}::uuid
+          where id = ${input.id!}::uuid and archived_at is null
+          returning to_jsonb(monthly_finance_entries) as row
+        `;
+        const row = rows[0]?.row;
+        if (!row) throw codedError("FINANCE_ENTRY_NOT_FOUND");
+        await writeAudit(tx, actorUserId, "MONTHLY_FINANCE_ENTRY_ARCHIVE", "monthly_finance_entries", input.id!, before, row, input.reason!);
+        return { entry_id: input.id!, saved: true };
+      });
+    },
+  };
+}

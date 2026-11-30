@@ -194,6 +194,76 @@ export function reviewTimesheet(input: { timesheet_id: string; approve: boolean;
   return invokeFunction<typeof input, { timesheet_id: string; status: 'APPROVED' | 'REJECTED' }>('timesheet-review', input)
 }
 
+export type MonthlyFinancePaymentMethod = 'CASH' | 'BANK_TRANSFER' | 'OTHER'
+export type MonthlyFinanceDirection = 'INCOME' | 'EXPENSE'
+
+export function copyPreviousMonthlyFinanceRates(month_key: string) {
+  return invokeFunction<{ operation: 'copy_previous_month'; month_key: string }, { copied_student_rates: number; copied_staff_rates: number }>(
+    'admin-monthly-finance', { operation: 'copy_previous_month', month_key },
+  )
+}
+
+export function saveMonthlyStudentRate(input: { month_key: string; class_id: string; student_id: string; monthly_fee: number }) {
+  return invokeFunction<typeof input & { operation: 'save_student_rate' }, { saved: true }>(
+    'admin-monthly-finance', { operation: 'save_student_rate', ...input },
+  )
+}
+
+export function saveMonthlyStaffRate(input: { month_key: string; class_id: string; staff_id: string; session_fee: number }) {
+  return invokeFunction<typeof input & { operation: 'save_staff_rate' }, { saved: true }>(
+    'admin-monthly-finance', { operation: 'save_staff_rate', ...input },
+  )
+}
+
+export function recordMonthlyFinancePayment(input: {
+  target_type: 'TUITION' | 'STAFF'
+  target_id: string
+  amount: number
+  transaction_date: string
+  payment_method: MonthlyFinancePaymentMethod
+}) {
+  return invokeFunction<typeof input & { operation: 'record_payment' }, { entry_id: string; saved: true }>(
+    'admin-monthly-finance', { operation: 'record_payment', ...input },
+  )
+}
+
+export function createMonthlyFinanceEntry(input: {
+  direction: MonthlyFinanceDirection
+  category: string
+  amount: number
+  transaction_date: string
+  payment_method?: MonthlyFinancePaymentMethod | null
+  description?: string | null
+  class_id?: string | null
+  staff_id?: string | null
+}) {
+  return invokeFunction<typeof input & { operation: 'create_entry' }, { entry_id: string; saved: true }>(
+    'admin-monthly-finance', { operation: 'create_entry', ...input },
+  )
+}
+
+export function updateMonthlyFinanceEntry(input: {
+  id: string
+  direction: MonthlyFinanceDirection
+  category: string
+  amount: number
+  transaction_date: string
+  payment_method?: MonthlyFinancePaymentMethod | null
+  description?: string | null
+  class_id?: string | null
+  staff_id?: string | null
+}) {
+  return invokeFunction<typeof input & { operation: 'update_entry' }, { entry_id: string; saved: true }>(
+    'admin-monthly-finance', { operation: 'update_entry', ...input },
+  )
+}
+
+export function archiveMonthlyFinanceEntry(input: { id: string; reason: string }) {
+  return invokeFunction<typeof input & { operation: 'archive_entry' }, { entry_id: string; saved: true }>(
+    'admin-monthly-finance', { operation: 'archive_entry', ...input },
+  )
+}
+
 export function startSession(session_id: string) {
   return invokeFunction<{ session_id: string }, unknown>('session-start', { session_id })
 }

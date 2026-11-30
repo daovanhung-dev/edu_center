@@ -13,6 +13,7 @@ const pages: Array<{ label: string; path: string; role: ReviewRole }> = [
   { label: 'Admin · Lớp học', path: '/admin/classes', role: 'ADMIN' },
   { label: 'Admin · Chi tiết lớp', path: '/admin/classes/qa-class-1', role: 'ADMIN' },
   { label: 'Admin · Lịch buổi học', path: '/admin/sessions', role: 'ADMIN' },
+  { label: 'Admin · Tổng kết tháng', path: '/admin/monthly-summary', role: 'ADMIN' },
   { label: 'Admin · Duyệt công', path: '/admin/timesheets', role: 'ADMIN' },
   { label: 'Admin · Phản hồi phụ huynh', path: '/admin/parent-feedback', role: 'ADMIN' },
   { label: 'Phụ huynh · Gửi ý kiến', path: '/parent-feedback', role: 'ADMIN' },

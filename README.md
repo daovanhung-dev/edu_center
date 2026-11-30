@@ -4,7 +4,7 @@
 
 ## Phạm vi ứng dụng
 
-Ứng dụng hiện tập trung vào lớp học, hồ sơ học tập liên tục và lịch thuê phòng do Admin quản lý. Admin quản lý giáo viên, học sinh, lớp, lịch, buổi học và lượt thuê phòng; giáo viên phụ trách buổi học, điểm danh, điểm, nhận xét, link YouTube và hồ sơ cá nhân; học sinh xem lịch sử, video bài học đã hoàn thành và có thể hỏi AI về bài học. Không tạo kỳ tháng/kế toán. Các nghiệp vụ tài chính và kỳ ClassMonth cũ chỉ còn lưu trữ, không dùng qua app.
+Ứng dụng quản lý lớp học, hồ sơ học tập liên tục, lịch thuê phòng và tổng kết tháng do Admin quản lý. Trang tổng kết tháng hiển thị hoạt động lớp, chuyên cần, điểm BTVN, số buổi nhân sự, mức học phí/lương theo tháng và sổ thu chi. Giáo viên phụ trách buổi học, điểm danh, điểm, nhận xét, link YouTube và hồ sơ cá nhân; học sinh xem lịch sử, video bài học đã hoàn thành và có thể hỏi AI về bài học. Luồng tài chính tháng dùng bảng riêng theo membership hiện hành; ClassMonth và các workflow tài chính cũ vẫn bị khóa khỏi app.
 
 Thiết kế nghiệp vụ và kiến trúc v1.0 là tài liệu lưu lịch sử. Phạm vi hiện hành được ghi trong [Implementation Notes](docs/IMPLEMENTATION.md).
 

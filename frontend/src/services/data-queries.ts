@@ -1,5 +1,7 @@
 import { supabase } from './supabase'
 import type { AttendanceHistoryRow, ClassDetailRow, ClassMembershipDetailRow, ClassScheduleRow, ParentFeedbackListRow, ParentFeedbackRow, RoomRental, SessionRow, StudentCurrentClass, StudentCurrentClassSummary, StudentHistoryRow, TimesheetRow } from '@/shared/types/domain'
+import { buildMonthlySummary, getMonthlySummaryMonthBounds } from '@/shared/utils/monthly-summary'
+import type { MonthlyFinanceEntry, MonthlySummary, MonthlySummaryRosterRow, MonthlySummarySession } from '@/shared/utils/monthly-summary'
 
 async function unwrap<T>(request: PromiseLike<{ data: T | null; error: Error | null }>): Promise<T> {
   const { data, error } = await request
@@ -309,6 +311,124 @@ export async function getMySessions(): Promise<SessionRow[]> {
         : assignment
     }),
   }))
+}
+
+export async function getMonthlySummary(monthKey: string): Promise<MonthlySummary> {
+  const { startInclusive, endExclusive } = getMonthlySummaryMonthBounds(monthKey)
+  const [year, month] = monthKey.split('-').map(Number)
+  const monthStart = `${monthKey}-01`
+  const nextMonth = new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 10)
+  const sessionPageSize = 500
+  const loadPages = async <T>(queryForPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: Error | null }>, pageSize = 1000): Promise<T[]> => {
+    const rows: T[] = []
+    for (let offset = 0; ; offset += pageSize) {
+      const page = await unwrap<T[]>(queryForPage(offset, offset + pageSize - 1))
+      rows.push(...page)
+      if (page.length < pageSize) return rows
+    }
+  }
+  const sessions = await loadPages<MonthlySummarySession>((from, to) => supabase.from('sessions')
+    .select('id,class_id,status,scheduled_start_at,classes(id,code,name)')
+    .gte('scheduled_start_at', startInclusive)
+    .lt('scheduled_start_at', endExclusive)
+    .order('scheduled_start_at')
+    .order('id')
+    .range(from, to), sessionPageSize)
+
+  const rosterRows: MonthlySummaryRosterRow[] = []
+  const sessionIds = sessions.filter((session) => session.status !== 'CANCELLED').map((session) => session.id)
+  const sessionIdPageSize = 100
+  const rosterPageSize = 1000
+
+  for (let sessionOffset = 0; sessionOffset < sessionIds.length; sessionOffset += sessionIdPageSize) {
+    const sessionIdPage = sessionIds.slice(sessionOffset, sessionOffset + sessionIdPageSize)
+    for (let rowOffset = 0; ; rowOffset += rosterPageSize) {
+      const page = await unwrap<MonthlySummaryRosterRow[]>(supabase.from('session_students')
+        .select('session_id,student_id,students(id,student_code,full_name),student_attendances(id,status,homework_score)')
+        .in('session_id', sessionIdPage)
+        .order('session_id')
+        .order('student_id')
+        .range(rowOffset, rowOffset + rosterPageSize - 1))
+      rosterRows.push(...page)
+      if (page.length < rosterPageSize) break
+    }
+  }
+
+  const staffAssignments = []
+  for (let sessionOffset = 0; sessionOffset < sessionIds.length; sessionOffset += sessionIdPageSize) {
+    const page = await unwrap<any[]>(supabase.from('session_staff')
+      .select('session_id,staff_id,staff!session_staff_staff_id_fkey(id,staff_code,full_name)')
+      .in('session_id', sessionIds.slice(sessionOffset, sessionOffset + sessionIdPageSize))
+      .order('session_id')
+      .order('staff_id'))
+    staffAssignments.push(...page)
+  }
+
+  const memberships = await loadPages<any>((from, to) => supabase.from('class_memberships')
+    .select('class_id,student_id,start_date,end_date,status,students(id,student_code,full_name),classes(id,code,name)')
+    .lt('start_date', nextMonth)
+    .or(`end_date.is.null,end_date.gte.${monthStart}`)
+    .order('class_id')
+    .order('student_id')
+    .order('start_date')
+    .range(from, to))
+  const studentRates = await loadPages<any>((from, to) => supabase.from('monthly_finance_student_rates')
+    .select('id,class_id,student_id,monthly_fee')
+    .eq('year', year)
+    .eq('month', month)
+    .order('class_id')
+    .order('student_id')
+    .range(from, to))
+  const staffRates = await loadPages<any>((from, to) => supabase.from('monthly_finance_staff_rates')
+    .select('id,class_id,staff_id,session_fee')
+    .eq('year', year)
+    .eq('month', month)
+    .order('class_id')
+    .order('staff_id')
+    .range(from, to))
+
+  const financeColumns = 'id,direction,entry_type,category,amount,transaction_date,payment_method,description,class_id,student_id,staff_id,student_rate_id,staff_rate_id,archived_at,classes(id,code,name),students(id,student_code,full_name),staff(id,staff_code,full_name)'
+  const monthEntries = await loadPages<MonthlyFinanceEntry>((from, to) => supabase.from('monthly_finance_entries')
+    .select(financeColumns)
+    .gte('transaction_date', monthStart)
+    .lt('transaction_date', nextMonth)
+    .is('archived_at', null)
+    .order('transaction_date', { ascending: false })
+    .order('id', { ascending: false })
+    .range(from, to))
+
+  const paymentEntries: MonthlyFinanceEntry[] = [...monthEntries]
+  const collectPayments = async (column: 'student_rate_id' | 'staff_rate_id', ids: string[]) => {
+    const uniqueIds = [...new Set(ids)].filter(Boolean)
+    for (let idOffset = 0; idOffset < uniqueIds.length; idOffset += 100) {
+      const idPage = uniqueIds.slice(idOffset, idOffset + 100)
+      const rows = await loadPages<MonthlyFinanceEntry>((from, to) => supabase.from('monthly_finance_entries')
+        .select(financeColumns)
+        .in(column, idPage)
+        .is('archived_at', null)
+        .order('transaction_date')
+        .order('id')
+        .range(from, to))
+      paymentEntries.push(...rows)
+    }
+  }
+  await Promise.all([
+    collectPayments('student_rate_id', studentRates.map((row) => row.id)),
+    collectPayments('staff_rate_id', staffRates.map((row) => row.id)),
+  ])
+  const uniquePaymentEntries = [...new Map(paymentEntries.map((entry) => [entry.id, entry])).values()]
+
+  return buildMonthlySummary(
+    monthKey,
+    sessions,
+    rosterRows,
+    memberships,
+    staffAssignments,
+    studentRates,
+    staffRates,
+    uniquePaymentEntries,
+    monthEntries,
+  )
 }
 
 export async function getRoomRentals(from?: string, to?: string): Promise<RoomRental[]> {

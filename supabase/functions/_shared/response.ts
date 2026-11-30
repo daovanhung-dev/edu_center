@@ -128,6 +128,14 @@ const knownCodes = [
   "TIMESHEET_ALREADY_SUBMITTED",
   "TIMESHEET_NOT_PENDING",
   "REJECTION_REASON_REQUIRED",
+  "STUDENT_NOT_IN_CLASS_MONTH",
+  "STAFF_NOT_ASSIGNED_TO_CLASS",
+  "TUITION_RATE_NOT_FOUND",
+  "STAFF_RATE_NOT_FOUND",
+  "NO_OUTSTANDING_BALANCE",
+  "PAYMENT_EXCEEDS_BALANCE",
+  "FINANCE_ENTRY_NOT_FOUND",
+  "AUTO_FINANCE_ENTRY_IMMUTABLE",
 ];
 
 const publicMessages: Record<string, string> = {
@@ -171,6 +179,14 @@ const publicMessages: Record<string, string> = {
   TIMESHEET_ALREADY_SUBMITTED: "Buổi học này đã được gửi chấm công.",
   TIMESHEET_NOT_PENDING: "Yêu cầu chấm công này đã được xử lý.",
   REJECTION_REASON_REQUIRED: "Nhập lý do trước khi từ chối chấm công.",
+  STUDENT_NOT_IN_CLASS_MONTH: "Học sinh không có membership hiệu lực trong tháng này.",
+  STAFF_NOT_ASSIGNED_TO_CLASS: "Nhân sự chưa được phân công vào lớp trong tháng này.",
+  TUITION_RATE_NOT_FOUND: "Không tìm thấy mức học phí của học sinh trong tháng.",
+  STAFF_RATE_NOT_FOUND: "Không tìm thấy mức lương của nhân sự trong tháng.",
+  NO_OUTSTANDING_BALANCE: "Khoản này đã thanh toán đủ hoặc chưa có số phải thanh toán.",
+  PAYMENT_EXCEEDS_BALANCE: "Số tiền thanh toán vượt quá số còn phải thu/trả.",
+  FINANCE_ENTRY_NOT_FOUND: "Không tìm thấy khoản thu/chi hoặc khoản đã được ẩn.",
+  AUTO_FINANCE_ENTRY_IMMUTABLE: "Khoản thanh toán học phí/lương không sửa trực tiếp được; hãy ghi khoản điều chỉnh riêng.",
 };
 
 function asErrorLike(error: unknown): ErrorLike {
@@ -317,7 +333,11 @@ export function fromError(
         classified.code === "ROOM_RENTAL_NOT_BOOKED" ||
         classified.code === "ROOM_RENTAL_CANNOT_CHANGE_STARTED" ||
         classified.code === "STUDENT_ALREADY_IN_CLASS" ||
-        classified.code === "MEMBERSHIP_ROSTER_SYNC_CONFLICT"
+        classified.code === "MEMBERSHIP_ROSTER_SYNC_CONFLICT" ||
+        classified.code === "STUDENT_NOT_IN_CLASS_MONTH" ||
+        classified.code === "STAFF_NOT_ASSIGNED_TO_CLASS" ||
+        classified.code === "NO_OUTSTANDING_BALANCE" ||
+        classified.code === "PAYMENT_EXCEEDS_BALANCE"
     ? 409
     : classified.code === "ROOM_RENTAL_NOT_FOUND"
     ? 404

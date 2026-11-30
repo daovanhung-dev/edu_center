@@ -101,6 +101,8 @@
 | frontend/src/modules/admin/components/StudentQuickEnrollmentModal.vue | Frontend / Admin | Vue SFC | Component luồng Admin: Student Quick Enrollment Modal. |
 | frontend/src/modules/admin/components/TeacherPicker.test.ts | Frontend / Admin | TypeScript | Test hồi quy cho Teacher Picker trong cùng thư mục; xem file source cạnh bên để biết phạm vi chính xác. |
 | frontend/src/modules/admin/components/TeacherPicker.vue | Frontend / Admin | Vue SFC | Chọn hoặc chỉnh danh sách teacher được giao cho lịch/buổi. |
+| frontend/src/modules/admin/pages/AdminMonthlySummaryPage.test.ts | Frontend / Admin | TypeScript | Test hồi quy cho Admin Monthly Summary Page trong cùng thư mục; xem file source cạnh bên để biết phạm vi chính xác. |
+| frontend/src/modules/admin/pages/AdminMonthlySummaryPage.vue | Frontend / Admin | Vue SFC | Màn hình Admin: Admin Monthly Summary Page. |
 | frontend/src/modules/admin/pages/AdminSessionsPage.test.ts | Frontend / Admin | TypeScript | Test hồi quy cho Admin Sessions Page trong cùng thư mục; xem file source cạnh bên để biết phạm vi chính xác. |
 | frontend/src/modules/admin/pages/AdminSessionsPage.vue | Frontend / Admin | Vue SFC | Màn hình Admin lập/sửa buổi kể cả buổi đã qua, quản lý roster, attendance/đánh giá, hủy/xóa buổi tương lai và mẫu lịch theo tháng. |
 | frontend/src/modules/admin/pages/AdminTimesheetsPage.test.ts | Frontend / Admin | TypeScript | Test hồi quy cho Admin Timesheets Page trong cùng thư mục; xem file source cạnh bên để biết phạm vi chính xác. |
@@ -165,6 +167,8 @@
 | frontend/src/shared/utils/errors.ts | Frontend / nền tảng và dịch vụ | TypeScript | Chuyển lỗi Supabase/RPC thành thông báo thân thiện cho UI. |
 | frontend/src/shared/utils/format.test.ts | Frontend / nền tảng và dịch vụ | TypeScript | Test hồi quy cho format trong cùng thư mục; xem file source cạnh bên để biết phạm vi chính xác. |
 | frontend/src/shared/utils/format.ts | Frontend / nền tảng và dịch vụ | TypeScript | Định dạng ngày giờ và giá trị hiển thị theo locale ứng dụng. |
+| frontend/src/shared/utils/monthly-summary.test.ts | Frontend / nền tảng và dịch vụ | TypeScript | Test hồi quy cho monthly summary trong cùng thư mục; xem file source cạnh bên để biết phạm vi chính xác. |
+| frontend/src/shared/utils/monthly-summary.ts | Frontend / nền tảng và dịch vụ | TypeScript | Hàm dùng chung: monthly summary. |
 | frontend/src/shared/utils/session-calendar.test.ts | Frontend / nền tảng và dịch vụ | TypeScript | Test hồi quy cho session calendar trong cùng thư mục; xem file source cạnh bên để biết phạm vi chính xác. |
 | frontend/src/shared/utils/session-calendar.ts | Frontend / nền tảng và dịch vụ | TypeScript | Tính cấu trúc lịch tháng cho các buổi học. |
 | frontend/src/shared/utils/youtube.test.ts | Frontend / nền tảng và dịch vụ | TypeScript | Test hồi quy cho youtube trong cùng thư mục; xem file source cạnh bên để biết phạm vi chính xác. |
@@ -215,6 +219,13 @@
 | supabase/functions/admin-month-week-template-addition/planner_sql.ts | Supabase / Edge Functions | TypeScript | File TypeScript thuộc Supabase / Edge Functions: planner sql. |
 | supabase/functions/admin-month-week-template-addition/store.ts | Supabase / Edge Functions | TypeScript | File TypeScript thuộc Supabase / Edge Functions: store. |
 | supabase/functions/admin-month-week-template-addition/types.ts | Supabase / Edge Functions | TypeScript | File TypeScript thuộc Supabase / Edge Functions: types. |
+| supabase/functions/admin-monthly-finance/deno.json | Supabase / Edge Functions | JSON/config | Cấu hình deno. |
+| supabase/functions/admin-monthly-finance/deno.lock | Supabase / Edge Functions | Deno lockfile | File Deno lockfile thuộc Supabase / Edge Functions: deno. |
+| supabase/functions/admin-monthly-finance/handler.test.ts | Supabase / Edge Functions | TypeScript | Kiểm thử handler của route admin-monthly-finance với phụ thuộc giả lập. |
+| supabase/functions/admin-monthly-finance/handler.ts | Supabase / Edge Functions | TypeScript | Logic có thể kiểm thử tách biệt cho route: Edge Function admin monthly finance. |
+| supabase/functions/admin-monthly-finance/index.ts | Supabase / Edge Functions | TypeScript | HTTP entrypoint cho route: Edge Function admin monthly finance. |
+| supabase/functions/admin-monthly-finance/store.ts | Supabase / Edge Functions | TypeScript | File TypeScript thuộc Supabase / Edge Functions: store. |
+| supabase/functions/admin-monthly-finance/types.ts | Supabase / Edge Functions | TypeScript | File TypeScript thuộc Supabase / Edge Functions: types. |
 | supabase/functions/admin-reset-password-bulk/config.toml | Supabase / Edge Functions | TOML/config | Cấu hình JWT/deploy riêng cho route admin-reset-password-bulk. |
 | supabase/functions/admin-reset-password-bulk/handler.test.ts | Supabase / Edge Functions | TypeScript | Kiểm thử handler của route admin-reset-password-bulk với phụ thuộc giả lập. |
 | supabase/functions/admin-reset-password-bulk/handler.ts | Supabase / Edge Functions | TypeScript | Logic có thể kiểm thử tách biệt cho route: reset mật khẩu theo lô và ghi kết quả/audit. |
@@ -341,6 +352,7 @@
 | supabase/migrations/0066_room_rentals.sql | Supabase / migrations | SQL | Migration schema; đọc toàn bộ thay đổi và migration sau này có thể thay thế object. |
 | supabase/migrations/0067_room_rental_month_overwrite.sql | Supabase / migrations | SQL | Migration schema; đọc toàn bộ thay đổi và migration sau này có thể thay thế object. |
 | supabase/migrations/0068_parent_feedback.sql | Supabase / migrations | SQL | Migration schema; đọc toàn bộ thay đổi và migration sau này có thể thay thế object. |
+| supabase/migrations/0069_monthly_finance_summary.sql | Supabase / migrations | SQL | Migration schema; đọc toàn bộ thay đổi và migration sau này có thể thay thế object. |
 | supabase/seed.sql | Supabase / cấu hình và seed | SQL | Seed cho database local; không dùng làm căn cứ dữ liệu production. |
 | supabase/tests/admin_monthly_session_planning.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra admin monthly session planning bằng fixture database cô lập. |
 | supabase/tests/admin_session_attendance_timesheets.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra admin session attendance timesheets bằng fixture database cô lập. |
@@ -361,4 +373,4 @@
 | supabase/tests/student_future_session_roster_sync.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra student future session roster sync bằng fixture database cô lập. |
 | supabase/tests/timesheet_workflow.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra timesheet workflow bằng fixture database cô lập. |
 
-Tổng: 354 đường dẫn có trong inventory.
+Tổng: 366 đường dẫn có trong inventory.
