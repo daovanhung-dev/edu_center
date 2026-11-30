@@ -226,6 +226,8 @@ describe('AdminSessionsPage calendar', () => {
   })
 
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-11-13T12:00:00+07:00'))
     mockState.route.query.class_id = ''
     mockState.route.query.session_id = undefined
     mockState.routerPush.mockReset().mockResolvedValue(undefined)

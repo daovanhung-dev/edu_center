@@ -468,7 +468,7 @@ onBeforeUnmount(() => { requestVersion += 1 })
             <thead><tr><th>Ngày</th><th>Loại</th><th>Danh mục</th><th>Nội dung</th><th>Lớp/nhân sự</th><th>Số tiền</th><th>Hình thức</th><th></th></tr></thead>
             <tbody>
               <tr v-for="entry in summary.financeEntries" :key="entry.id">
-                <td data-label="Ngày">{{ formatBusinessDate(`${entry.transaction_date}T12:00:00+07:00`) }}</td>
+                <td data-label="Ngày">{{ formatBusinessDate(entry.transaction_date) }}</td>
                 <td data-label="Loại"><span class="monthly-summary-direction" :class="`monthly-summary-direction--${entry.direction.toLowerCase()}`">{{ entry.direction === 'INCOME' ? 'Thu' : 'Chi' }}</span></td>
                 <td data-label="Danh mục">{{ entry.category }}<small v-if="entry.entry_type !== 'MANUAL'">{{ entry.entry_type === 'TUITION_PAYMENT' ? 'Thu học phí' : 'Trả lương' }}</small></td>
                 <td data-label="Nội dung">{{ entry.description || '—' }}</td><td data-label="Lớp/nhân sự">{{ entry.classes?.name || entry.staff?.full_name || entry.students?.full_name || '—' }}</td>
