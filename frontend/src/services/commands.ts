@@ -862,17 +862,12 @@ export async function setCompletedSessionTimesheets(input: {
   timesheets_approved: number
   teachers_not_eligible: number
 }> {
-  const { data, error } = await supabase.rpc('admin_set_completed_session_timesheets', {
-    p_session_id: input.session_id,
-    p_teacher_decisions: input.teacher_decisions,
-  })
-  if (error) throw error
-  return data as {
+  return invokeFunction<typeof input & { operation: 'update_timesheets' }, {
     session_id: string
     status: 'COMPLETED'
     timesheets_approved: number
     teachers_not_eligible: number
-  }
+  }>('admin-session-teachers', { operation: 'update_timesheets', ...input })
 }
 
 export interface SessionRosterMutationResult {
@@ -932,10 +927,11 @@ export async function applyWeekToMonth(input: { source_session_ids: string[]; mo
 }
 
 export async function updateSessionTeachers(input: { session_id: string; staff_ids: string[] }) {
-  const { data, error } = await supabase.rpc('admin_update_session_teachers', {
-    p_session_id: input.session_id,
-    p_staff_ids: input.staff_ids,
-  })
-  if (error) throw error
-  return data
+  return invokeFunction<typeof input & { operation: 'update_assignment' }, {
+    session_id: string
+    staff_ids: string[]
+    attendance_finalized: boolean
+    timesheets_revoked: number
+    timesheets_rejected: number
+  }>('admin-session-teachers', { operation: 'update_assignment', ...input })
 }

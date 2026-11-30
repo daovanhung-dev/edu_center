@@ -6,6 +6,7 @@ const mockState = vi.hoisted(() => ({
   responses: {} as Record<string, unknown>,
   rpcCalls: [] as Array<{ name: string; args: unknown }>,
   rpcResponses: {} as Record<string, { data: unknown; error: Error | null }>,
+  invokeFunction: vi.fn(),
 }))
 
 vi.mock('./supabase', () => ({
@@ -45,6 +46,8 @@ vi.mock('./supabase', () => ({
   },
 }))
 
+vi.mock('./edge-functions', () => ({ invokeFunction: mockState.invokeFunction }))
+
 import { getClassActiveRosterSize, getClassRosterForExport, getMonthlySummary, getMyAttendance, getMySessions, getMyTimesheets, getParentFeedbackDetail, getParentFeedbackList, getSessionAttendanceSummaries, getSessionStudents, getStudentCurrentClasses, getStudentHistory, getStudentIntakeDuplicateIdentities, getStudentsCurrentClassSummaries, getTimesheets } from './data-queries'
 
 const assignedStaffRelation = 'staff!session_staff_staff_id_fkey('
@@ -56,6 +59,7 @@ describe('session staff PostgREST relations', () => {
     mockState.rpcCalls.length = 0
     mockState.responses = {}
     mockState.rpcResponses = {}
+    mockState.invokeFunction.mockReset().mockResolvedValue([])
   })
 
   it('uses the assigned staff foreign key when loading sessions', async () => {
@@ -72,13 +76,13 @@ describe('session staff PostgREST relations', () => {
     expect(selection?.columns).not.toContain('manual_schedule')
     expect(selection?.columns).not.toContain('staff_assignment_override')
     expect(selection?.columns).not.toContain('timesheet_eligible')
-    expect(mockState.rpcCalls).toEqual([{
-      name: 'get_session_staff_timesheet_eligibility',
-      args: { p_session_ids: ['qa-session'] },
-    }])
+    expect(mockState.invokeFunction).toHaveBeenCalledWith('admin-session-teachers', {
+      operation: 'read_eligibility',
+      session_ids: ['qa-session'],
+    })
   })
 
-  it('merges timesheet eligibility returned by the permission-scoped RPC', async () => {
+  it('merges timesheet eligibility returned by the scoped Edge Function', async () => {
     mockState.responses.sessions = [{
       id: 'qa-session',
       session_staff: [
@@ -86,13 +90,10 @@ describe('session staff PostgREST relations', () => {
         { staff_id: 'qa-teacher-2', assignment_role: 'TEACHER' },
       ],
     }]
-    mockState.rpcResponses.get_session_staff_timesheet_eligibility = {
-      data: [
-        { session_id: 'qa-session', staff_id: 'qa-teacher-1', timesheet_eligible: false },
-        { session_id: 'qa-session', staff_id: 'qa-teacher-2', timesheet_eligible: null },
-      ],
-      error: null,
-    }
+    mockState.invokeFunction.mockResolvedValue([
+      { session_id: 'qa-session', staff_id: 'qa-teacher-1', timesheet_eligible: false },
+      { session_id: 'qa-session', staff_id: 'qa-teacher-2', timesheet_eligible: null },
+    ])
 
     await expect(getMySessions()).resolves.toMatchObject([{
       id: 'qa-session',
@@ -103,21 +104,18 @@ describe('session staff PostgREST relations', () => {
     }])
   })
 
-  it('surfaces a failure from the permission-scoped eligibility RPC', async () => {
+  it('surfaces a failure from the permission-scoped eligibility Edge Function', async () => {
     mockState.responses.sessions = [{ id: 'qa-session', session_staff: [] }]
-    mockState.rpcResponses.get_session_staff_timesheet_eligibility = {
-      data: null,
-      error: new Error('QA eligibility RPC failure'),
-    }
+    mockState.invokeFunction.mockRejectedValue(new Error('QA eligibility read failure'))
 
-    await expect(getMySessions()).rejects.toThrow('QA eligibility RPC failure')
+    await expect(getMySessions()).rejects.toThrow('QA eligibility read failure')
   })
 
-  it('does not call the eligibility RPC when no sessions are visible', async () => {
+  it('does not call the eligibility function when no sessions are visible', async () => {
     mockState.responses.sessions = []
 
     await expect(getMySessions()).resolves.toEqual([])
-    expect(mockState.rpcCalls).toEqual([])
+    expect(mockState.invokeFunction).not.toHaveBeenCalled()
   })
 
   it('uses the assigned staff foreign key in attendance history', async () => {
@@ -153,6 +151,7 @@ describe('monthly summary query', () => {
     mockState.calls.length = 0
     mockState.responses = {}
     mockState.rpcCalls.length = 0
+    mockState.invokeFunction.mockReset().mockResolvedValue([])
   })
 
   it('reads the selected Ho Chi Minh month and roster attendance through paginated Data API queries', async () => {

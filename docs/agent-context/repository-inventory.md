@@ -250,6 +250,14 @@
 | supabase/functions/admin-session-attendance-finalize/store.test.ts | Supabase / Edge Functions | TypeScript | Test hồi quy cho store. |
 | supabase/functions/admin-session-attendance-finalize/store.ts | Supabase / Edge Functions | TypeScript | File TypeScript thuộc Supabase / Edge Functions: store. |
 | supabase/functions/admin-session-attendance-finalize/types.ts | Supabase / Edge Functions | TypeScript | File TypeScript thuộc Supabase / Edge Functions: types. |
+| supabase/functions/admin-session-teachers/deno.json | Supabase / Edge Functions | JSON/config | Cấu hình deno. |
+| supabase/functions/admin-session-teachers/deno.lock | Supabase / Edge Functions | Deno lockfile | File Deno lockfile thuộc Supabase / Edge Functions: deno. |
+| supabase/functions/admin-session-teachers/handler.test.ts | Supabase / Edge Functions | TypeScript | Kiểm thử handler của route admin-session-teachers với phụ thuộc giả lập. |
+| supabase/functions/admin-session-teachers/handler.ts | Supabase / Edge Functions | TypeScript | Logic có thể kiểm thử tách biệt cho route: Edge Function admin session teachers. |
+| supabase/functions/admin-session-teachers/index.ts | Supabase / Edge Functions | TypeScript | HTTP entrypoint cho route: Edge Function admin session teachers. |
+| supabase/functions/admin-session-teachers/store.test.ts | Supabase / Edge Functions | TypeScript | Test hồi quy cho store. |
+| supabase/functions/admin-session-teachers/store.ts | Supabase / Edge Functions | TypeScript | File TypeScript thuộc Supabase / Edge Functions: store. |
+| supabase/functions/admin-session-teachers/types.ts | Supabase / Edge Functions | TypeScript | File TypeScript thuộc Supabase / Edge Functions: types. |
 | supabase/functions/bootstrap-root/config.toml | Supabase / Edge Functions | TOML/config | Cấu hình JWT/deploy riêng cho route bootstrap-root. |
 | supabase/functions/bootstrap-root/index.ts | Supabase / Edge Functions | TypeScript | HTTP entrypoint cho route: bootstrap tài khoản ROOT trong luồng được bảo vệ. |
 | supabase/functions/login-by-identifier/config.toml | Supabase / Edge Functions | TOML/config | Cấu hình JWT/deploy riêng cho route login-by-identifier. |
@@ -353,6 +361,7 @@
 | supabase/migrations/0067_room_rental_month_overwrite.sql | Supabase / migrations | SQL | Migration schema; đọc toàn bộ thay đổi và migration sau này có thể thay thế object. |
 | supabase/migrations/0068_parent_feedback.sql | Supabase / migrations | SQL | Migration schema; đọc toàn bộ thay đổi và migration sau này có thể thay thế object. |
 | supabase/migrations/0069_monthly_finance_summary.sql | Supabase / migrations | SQL | Migration schema; đọc toàn bộ thay đổi và migration sau này có thể thay thế object. |
+| supabase/migrations/0070_admin_session_teacher_corrections.sql | Supabase / migrations | SQL | Migration schema; đọc toàn bộ thay đổi và migration sau này có thể thay thế object. |
 | supabase/seed.sql | Supabase / cấu hình và seed | SQL | Seed cho database local; không dùng làm căn cứ dữ liệu production. |
 | supabase/tests/admin_monthly_session_planning.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra admin monthly session planning bằng fixture database cô lập. |
 | supabase/tests/admin_session_attendance_timesheets.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra admin session attendance timesheets bằng fixture database cô lập. |
@@ -373,4 +382,4 @@
 | supabase/tests/student_future_session_roster_sync.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra student future session roster sync bằng fixture database cô lập. |
 | supabase/tests/timesheet_workflow.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra timesheet workflow bằng fixture database cô lập. |
 
-Tổng: 366 đường dẫn có trong inventory.
+Tổng: 375 đường dẫn có trong inventory.

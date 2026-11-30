@@ -1955,11 +1955,20 @@ async function saveTeachers() {
   try {
     await updateSessionTeachers({ session_id: sessionId, staff_ids: selectedTeacherIds.value })
     toast.success('Đã cập nhật giáo viên cho buổi học.')
+    const teacherDraftBeforeReload = teacherEligibilityDraft.value
     await load()
     const refreshed = sessions.value.find((row) => row.id === sessionId)
     if (refreshed && selected.value?.id === sessionId) {
       selected.value = refreshed
       selectedTeacherIds.value = (refreshed.session_staff || []).map((item) => item.staff_id)
+      teacherEligibilityDraft.value = Object.fromEntries((refreshed.session_staff || [])
+        .filter((item) => !item.assignment_role || item.assignment_role === 'TEACHER')
+        .map((item) => [
+          item.staff_id,
+          Object.hasOwn(teacherDraftBeforeReload, item.staff_id)
+            ? teacherDraftBeforeReload[item.staff_id]
+            : item.timesheet_eligible ?? null,
+        ]))
     }
   } catch (error) { errorMessage.value = teacherLimitMessage(error, 'Không thể cập nhật giáo viên.') }
   finally { teacherSaveBusy.value = false }
@@ -3316,10 +3325,10 @@ watch(sessionFormIsBackdated, (isBackdated) => {
             </span>
           </div>
           <div v-if="canEditSelectedSession" class="row g-2 align-items-end mb-3">
-            <div class="col-md-8"><label class="form-label" for="session-detail-teachers">Giáo viên được phân công cho buổi này ({{ teacherCountLabel(selected.class_id, selectedTeacherIds, selected.id) }})</label><TeacherPicker id="session-detail-teachers" :model-value="selectedTeacherIds" :teachers="activeTeachers" multiple placeholder="Tìm theo tên hoặc mã giáo viên" :disabled="teacherSaveBusy || adminAttendanceTakenOver" :disabled-ids="activeTeachers.filter((teacher) => !canSelectSessionTeacher(teacher.id)).map((teacher) => teacher.id)" @update:model-value="updateSelectedTeacherSelection" /></div>
-            <div class="col-md-4"><button class="btn btn-outline-primary" :disabled="teacherSaveBusy || adminAttendanceTakenOver || selectedSessionTeacherCount > MAX_CLASS_TEACHERS" @click="saveTeachers">{{ teacherSaveBusy ? 'Đang lưu…' : 'Lưu phân công buổi này' }}</button></div>
+            <div class="col-md-8"><label class="form-label" for="session-detail-teachers">Giáo viên được phân công cho buổi này ({{ teacherCountLabel(selected.class_id, selectedTeacherIds, selected.id) }})</label><TeacherPicker id="session-detail-teachers" :model-value="selectedTeacherIds" :teachers="activeTeachers" multiple placeholder="Tìm theo tên hoặc mã giáo viên" :disabled="teacherSaveBusy" :disabled-ids="activeTeachers.filter((teacher) => !canSelectSessionTeacher(teacher.id)).map((teacher) => teacher.id)" @update:model-value="updateSelectedTeacherSelection" /></div>
+            <div class="col-md-4"><button class="btn btn-outline-primary" :disabled="teacherSaveBusy || selectedSessionTeacherCount > MAX_CLASS_TEACHERS" @click="saveTeachers">{{ teacherSaveBusy ? 'Đang lưu…' : 'Lưu phân công buổi này' }}</button></div>
           </div>
-          <p v-if="adminAttendanceTakenOver" class="small text-secondary">Phân công giáo viên và roster đã khóa sau khi Admin chốt điểm danh; quyết định tính công vẫn có thể chỉnh trong biểu mẫu bên dưới.</p>
+          <p v-if="adminAttendanceTakenOver" class="small text-secondary">Buổi đã chốt điểm danh. Khi đổi phân công, quyết định công của giáo viên còn lại được giữ nguyên; giáo viên mới mặc định không tính công. Roster và điểm danh vẫn được bảo toàn.</p>
           <div class="row g-2 mb-3">
             <div class="col-md-4"><label class="form-label">Bắt đầu</label><input v-model="startInput" class="form-control" type="datetime-local" :disabled="!canEditSelectedSession || scheduleSaveBusy" /></div>
             <div class="col-md-4"><label class="form-label">Kết thúc</label><input v-model="endInput" class="form-control" type="datetime-local" :disabled="!canEditSelectedSession || scheduleSaveBusy" /></div>

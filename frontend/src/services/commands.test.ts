@@ -27,6 +27,7 @@ import {
   submitParentFeedback,
   updateClassMembershipStartDateAndSyncFutureRosters,
   updateMyStaffProfile,
+  updateSessionTeachers,
   updateSessionOccurrence,
 } from './commands'
 
@@ -216,7 +217,7 @@ describe('session room scheduling commands', () => {
     expect(mockState.rpc).not.toHaveBeenCalled()
   })
 
-  it('uses the narrow completed-timesheet RPC and selected-session delete preview and confirmation RPCs', async () => {
+  it('uses the session-teachers Edge Function for timesheets and keeps delete preview RPCs scoped', async () => {
     await setCompletedSessionTimesheets({
       session_id: 'qa-session',
       teacher_decisions: [{ staff_id: 'qa-teacher', eligible: false }],
@@ -224,12 +225,24 @@ describe('session room scheduling commands', () => {
     await previewDeleteSession('qa-session')
     await deleteSession('qa-session')
 
-    expect(mockState.rpc).toHaveBeenNthCalledWith(1, 'admin_set_completed_session_timesheets', {
-      p_session_id: 'qa-session',
-      p_teacher_decisions: [{ staff_id: 'qa-teacher', eligible: false }],
+    expect(mockState.invokeFunction).toHaveBeenCalledWith('admin-session-teachers', {
+      operation: 'update_timesheets',
+      session_id: 'qa-session',
+      teacher_decisions: [{ staff_id: 'qa-teacher', eligible: false }],
     })
-    expect(mockState.rpc).toHaveBeenNthCalledWith(2, 'admin_preview_delete_session', { p_session_id: 'qa-session' })
-    expect(mockState.rpc).toHaveBeenNthCalledWith(3, 'admin_delete_session', { p_session_id: 'qa-session' })
+    expect(mockState.rpc).toHaveBeenNthCalledWith(1, 'admin_preview_delete_session', { p_session_id: 'qa-session' })
+    expect(mockState.rpc).toHaveBeenNthCalledWith(2, 'admin_delete_session', { p_session_id: 'qa-session' })
+  })
+
+  it('updates session teacher assignments through the session-teachers Edge Function', async () => {
+    await updateSessionTeachers({ session_id: 'qa-session', staff_ids: ['qa-teacher-1', 'qa-teacher-2'] })
+
+    expect(mockState.invokeFunction).toHaveBeenCalledWith('admin-session-teachers', {
+      operation: 'update_assignment',
+      session_id: 'qa-session',
+      staff_ids: ['qa-teacher-1', 'qa-teacher-2'],
+    })
+    expect(mockState.rpc).not.toHaveBeenCalled()
   })
 
   it('sends the complete weekly template to preview and atomic month replacement RPCs', async () => {

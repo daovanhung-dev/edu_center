@@ -49,7 +49,7 @@ export const sessions: any[] = [
   { id: 'qa-session-1', class_id: 'qa-class-1', recurrence_schedule_id: 'qa-schedule-1', manual_schedule: false, scheduled_start_at: at(1, '17:30'), scheduled_end_at: at(1, '19:00'), status: 'SCHEDULED', room: 'QA-A1', session_note: null, classes: classes[0], class_schedules: schedules[0], session_staff: [{ staff_id: 'qa-teacher-1', assignment_role: 'TEACHER', staff: teachers[0] }], session_students: memberships.filter((item) => item.class_id === 'qa-class-1' && item.student_id !== 'qa-student-4').map((item) => ({ student_id: item.student_id })) },
   { id: 'qa-session-2', class_id: 'qa-class-1', recurrence_schedule_id: 'qa-schedule-1', manual_schedule: false, scheduled_start_at: at(0, '10:00'), scheduled_end_at: at(0, '11:30'), status: 'IN_PROGRESS', room: 'QA-A1', session_note: 'Phân số và bài tập ứng dụng.', classes: classes[0], class_schedules: schedules[0], session_staff: [{ staff_id: 'qa-teacher-1', assignment_role: 'TEACHER', staff: teachers[0] }], session_students: memberships.filter((item) => item.class_id === 'qa-class-1').map((item) => ({ student_id: item.student_id })) },
   { id: 'qa-session-3', class_id: 'qa-class-2', scheduled_start_at: at(-1, '15:00'), scheduled_end_at: at(-1, '16:30'), status: 'COMPLETED', room: 'QA-B2', session_note: 'Ôn tập từ vựng.', lesson_youtube_url: 'https://youtu.be/dQw4w9WgXcQ', classes: classes[1], class_schedules: null, session_staff: [{ staff_id: 'qa-teacher-2', assignment_role: 'TEACHER', staff: teachers[1] }], session_students: [] },
-  { id: 'qa-session-4', class_id: 'qa-class-1', recurrence_schedule_id: 'qa-schedule-1', manual_schedule: false, scheduled_start_at: at(-3, '17:30'), scheduled_end_at: at(-3, '19:00'), status: 'COMPLETED', room: 'QA-A1', session_note: 'Phép chia và luyện tập.', classes: classes[0], class_schedules: schedules[0], session_staff: [{ staff_id: 'qa-teacher-1', assignment_role: 'TEACHER', staff: teachers[0] }], session_students: [{ student_id: 'qa-student-1' }, { student_id: 'qa-student-2' }] },
+  { id: 'qa-session-4', class_id: 'qa-class-1', recurrence_schedule_id: 'qa-schedule-1', manual_schedule: false, scheduled_start_at: at(-3, '17:30'), scheduled_end_at: at(-3, '19:00'), status: 'COMPLETED', room: 'QA-A1', session_note: 'Phép chia và luyện tập.', classes: classes[0], class_schedules: schedules[0], session_staff: [{ staff_id: 'qa-teacher-1', assignment_role: 'TEACHER', timesheet_eligible: false, staff: teachers[0] }], session_students: [{ student_id: 'qa-student-1' }, { student_id: 'qa-student-2' }] },
   { id: 'qa-session-5', class_id: 'qa-class-2', recurrence_schedule_id: null, manual_schedule: true, scheduled_start_at: at(3, '15:00'), scheduled_end_at: at(3, '16:30'), status: 'SCHEDULED', room: 'QA-B2', session_note: null, classes: classes[1], class_schedules: null, session_staff: [{ staff_id: 'qa-teacher-2', assignment_role: 'TEACHER', staff: teachers[1] }], session_students: [] },
   { id: 'qa-session-6', class_id: 'qa-class-2', recurrence_schedule_id: null, manual_schedule: true, scheduled_start_at: at(-2, '15:00'), scheduled_end_at: at(-2, '16:30'), status: 'CANCELLED', room: 'QA-B2', session_note: null, classes: classes[1], class_schedules: null, session_staff: [], session_students: [] },
 ]
@@ -64,7 +64,7 @@ export const attendance: any[] = [
 ]
 
 export const timesheets: any[] = [
-  { id: 'qa-timesheet-1', session_id: 'qa-session-4', staff_id: 'qa-teacher-1', status: 'PENDING', submitted_at: at(-2, '09:15'), approved_at: null, approved_by: null, rejection_reason: null, notes: 'Đã dạy đủ thời lượng.', sessions: { ...sessions[3], classes: classes[0] }, staff: teachers[0] },
+  { id: 'qa-timesheet-1', session_id: 'qa-session-4', staff_id: 'qa-teacher-1', status: 'REJECTED', submitted_at: at(-2, '09:15'), approved_at: null, approved_by: null, rejection_reason: 'Admin xác nhận buổi học không tính công.', notes: 'Đã dạy đủ thời lượng.', sessions: { ...sessions[3], classes: classes[0] }, staff: teachers[0] },
   { id: 'qa-timesheet-2', session_id: 'qa-session-3', staff_id: 'qa-teacher-2', status: 'APPROVED', submitted_at: at(-1, '18:00'), approved_at: at(-1, '18:30'), approved_by: 'qa-admin', rejection_reason: null, notes: null, sessions: { ...sessions[2], classes: classes[1] }, staff: teachers[1] },
 ]
 
@@ -1018,7 +1018,22 @@ export async function importMonthWeekSchedule(monthStart: string, slots: any[]) 
     slot_count: slots.length,
   }
 }
-export async function updateSessionTeachers(input: any) { const row = sessions.find((item) => item.id === input.session_id); if (row) row.session_staff = input.staff_ids.map((id: string) => ({ staff_id: id, assignment_role: 'TEACHER', staff: teachers.find((item) => item.id === id) })); return {} }
+export async function updateSessionTeachers(input: any) {
+  const row = sessions.find((item) => item.id === input.session_id)
+  if (!row) return {}
+  const previous = new Map((row.session_staff || []).map((assignment: any) => [assignment.staff_id, assignment]))
+  const attendanceFinalized = row.status === 'COMPLETED'
+    && (row.session_staff || []).some((assignment: any) => assignment.timesheet_eligible !== null && assignment.timesheet_eligible !== undefined)
+  row.session_staff = input.staff_ids.map((id: string) => previous.has(id)
+    ? previous.get(id)
+    : {
+      staff_id: id,
+      assignment_role: 'TEACHER',
+      timesheet_eligible: attendanceFinalized ? false : null,
+      staff: teachers.find((item) => item.id === id),
+    })
+  return { session_id: input.session_id, staff_ids: input.staff_ids, attendance_finalized: attendanceFinalized }
+}
 export async function startSession(id: string) { const row = sessions.find((item) => item.id === id); if (row) row.status = 'IN_PROGRESS' }
 export async function completeSession(id: string) { const row = sessions.find((item) => item.id === id); if (row) row.status = 'COMPLETED' }
 export async function updateSessionLearning(input: any) {

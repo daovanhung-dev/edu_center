@@ -59,6 +59,8 @@ const knownCodes = [
   "SESSION_NOT_COMPLETEABLE",
   "SESSION_NOT_FOUND",
   "SESSION_NOT_COMPLETED",
+  "SESSION_CANCELLED",
+  "ADMIN_ATTENDANCE_ASSIGNMENTS_LOCKED",
   "SESSION_NOT_IN_PROGRESS",
   "SESSION_STAFF_REQUIRED",
   "SESSION_TEACHER_REQUIRED",
@@ -78,6 +80,11 @@ const knownCodes = [
   "CLASS_MONTH_NO_SCHEDULE",
   "CLASS_MONTH_NO_STUDENTS",
   "SCHEDULE_CONFLICT",
+  "CLASS_TEACHER_LIMIT",
+  "DUPLICATE_TEACHER",
+  "DUPLICATE_TEACHER_DECISION",
+  "SESSION_TEACHER_DECISION_REQUIRED",
+  "ADMIN_SESSION_TEACHER_REQUIRED",
   "TUITION_NOT_FOUND",
   "TUITION_ALREADY_PAID",
   "PAYROLL_NOT_FOUND",
@@ -163,6 +170,13 @@ const publicMessages: Record<string, string> = {
   PASSWORD_CHANGE_REQUIRED: "Hãy đổi mật khẩu trước khi tiếp tục sử dụng ứng dụng.",
   PARENT_LOGIN_DISABLED: "Đăng nhập phụ huynh đã ngừng hỗ trợ. Vui lòng dùng tài khoản học sinh của con.",
   SESSION_NOT_COMPLETED: "Chỉ có thể gửi chấm công sau khi buổi học hoàn thành.",
+  SESSION_CANCELLED: "Buổi học đã hủy nên không thể sửa phân công hoặc chấm công.",
+  ADMIN_ATTENDANCE_ASSIGNMENTS_LOCKED: "Phân công buổi đã chốt không thể sửa trong trạng thái hiện tại. Hãy tải lại buổi học.",
+  CLASS_TEACHER_LIMIT: "Mỗi lớp được phân công tối đa 5 giáo viên đang hoạt động.",
+  DUPLICATE_TEACHER: "Mỗi giáo viên chỉ được phân công một lần.",
+  DUPLICATE_TEACHER_DECISION: "Quyết định chấm công có giáo viên bị trùng.",
+  SESSION_TEACHER_DECISION_REQUIRED: "Hãy chọn quyết định chấm công cho từng giáo viên được phân công.",
+  ADMIN_SESSION_TEACHER_REQUIRED: "Buổi học cần có ít nhất một giáo viên được phân công.",
   SESSION_STAFF_REQUIRED: "Bạn không được phân công cho buổi học này.",
   ROOM_RENTAL_CONFLICT: "Khung giờ/phòng bị trùng với lịch hiện có.",
   ROOM_RENTAL_NOT_FOUND: "Không tìm thấy lượt thuê phòng.",
@@ -327,9 +341,16 @@ export function fromError(
       classified.code === "PARENT_LOGIN_DISABLED" ||
       classified.code === "PASSWORD_CHANGE_REQUIRED"
     ? 403
+    : classified.code === "SESSION_NOT_FOUND"
+    ? 404
     : classified.code === "ROOM_RENTAL_CONFLICT" ||
         classified.code === "ROOM_REQUIRED_FOR_OVERLAP" ||
         classified.code === "ROOM_ALREADY_BOOKED" ||
+        classified.code === "SCHEDULE_CONFLICT" ||
+        classified.code === "CLASS_TEACHER_LIMIT" ||
+        classified.code === "SESSION_CANCELLED" ||
+        classified.code === "SESSION_NOT_COMPLETED" ||
+        classified.code === "ADMIN_ATTENDANCE_ASSIGNMENTS_LOCKED" ||
         classified.code === "ROOM_RENTAL_NOT_BOOKED" ||
         classified.code === "ROOM_RENTAL_CANNOT_CHANGE_STARTED" ||
         classified.code === "STUDENT_ALREADY_IN_CLASS" ||

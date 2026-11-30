@@ -1361,12 +1361,18 @@ describe('AdminSessionsPage calendar', () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2026-10-07T12:00:00+07:00'))
     const pastDate = addCalendarDays(getBusinessDateKey(new Date()), -2)
-    const session = { ...makeSession('qa-session-teacher-independent-save', 'Lớp Giáo viên QA', '10:00', '12:00', pastDate, ['qa-teacher-1']), status: 'COMPLETED' as const }
+    const sessionBase = makeSession('qa-session-teacher-independent-save', 'Lớp Giáo viên QA', '10:00', '12:00', pastDate, ['qa-teacher-1'])
+    const session = {
+      ...sessionBase,
+      status: 'COMPLETED' as const,
+      session_staff: (sessionBase.session_staff || [])
+        .map((item) => ({ ...item, timesheet_eligible: true })),
+    }
     const updatedSession = {
       ...session,
       session_staff: [
         ...(session.session_staff || []),
-        { staff_id: 'qa-teacher-2', assignment_role: 'TEACHER' as const, staff: { id: 'qa-teacher-2', full_name: 'Giáo viên QA 2' } },
+        { staff_id: 'qa-teacher-2', assignment_role: 'TEACHER' as const, timesheet_eligible: false, staff: { id: 'qa-teacher-2', full_name: 'Giáo viên QA 2' } },
       ],
     }
     const sourceRow = {
@@ -1394,6 +1400,7 @@ describe('AdminSessionsPage calendar', () => {
     expect(mockState.getSessionStudents).toHaveBeenCalledOnce()
     expect((getPageOrBody(wrapper, '#admin-session-note').element as HTMLTextAreaElement).value).toBe('QA ghi chú chưa lưu')
     expect((getPageOrBody(wrapper, '#admin-homework-qa-student-teacher-independent').element as HTMLInputElement).value).toBe('8')
+    expect((getPageOrBody(wrapper, '#admin-timesheet-decision-qa-teacher-2').element as HTMLSelectElement).value).toBe('false')
   })
 
   it('keeps learning edits and prevents roster sync until those edits are saved', async () => {

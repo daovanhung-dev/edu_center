@@ -1,4 +1,5 @@
 import { supabase } from './supabase'
+import { invokeFunction } from './edge-functions'
 import type { AttendanceHistoryRow, ClassDetailRow, ClassMembershipDetailRow, ClassScheduleRow, ParentFeedbackListRow, ParentFeedbackRow, RoomRental, SessionRow, StudentCurrentClass, StudentCurrentClassSummary, StudentHistoryRow, TimesheetRow } from '@/shared/types/domain'
 import { buildMonthlySummary, getMonthlySummaryMonthBounds } from '@/shared/utils/monthly-summary'
 import type { MonthlyFinanceEntry, MonthlySummary, MonthlySummaryRosterRow, MonthlySummarySession } from '@/shared/utils/monthly-summary'
@@ -293,10 +294,13 @@ export async function getMySessions(): Promise<SessionRow[]> {
     .order('scheduled_start_at', { ascending: false }))
   if (!sessions.length) return sessions
 
-  const eligibilityRows = await unwrap<SessionStaffTimesheetEligibilityRow[]>(supabase.rpc(
-    'get_session_staff_timesheet_eligibility',
-    { p_session_ids: sessions.map((session) => session.id) },
-  ))
+  const eligibilityRows = await invokeFunction<
+    { operation: 'read_eligibility'; session_ids: string[] },
+    SessionStaffTimesheetEligibilityRow[]
+  >('admin-session-teachers', {
+    operation: 'read_eligibility',
+    session_ids: sessions.map((session) => session.id),
+  })
   if (!eligibilityRows.length) return sessions
 
   const eligibilityByAssignment = new Map(
