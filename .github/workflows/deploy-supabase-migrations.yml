@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       deploy_production:
-        description: Apply pending migrations 0061 through 0066 and deploy admin-room-rentals after tests pass. A recovery point is required unless the one-run override is selected; production must have exactly those six migrations pending.
+        description: Apply pending migrations 0061 through 0069 and deploy admin-room-rentals plus admin-monthly-finance after tests pass. A recovery point is required unless the one-run override is selected; production must have exactly those nine migrations pending.
         required: false
         type: boolean
         default: false
@@ -107,6 +107,8 @@ jobs:
         run: supabase test db --local supabase/tests/room_rentals.test.sql
       - name: Test room rental Edge Function
         run: deno test --config supabase/functions/admin-room-rentals/deno.json --allow-all supabase/functions/admin-room-rentals/handler.test.ts
+      - name: Test monthly finance Edge Function
+        run: deno test --config supabase/functions/admin-monthly-finance/deno.json --allow-all supabase/functions/admin-monthly-finance/handler.test.ts
 
   deploy:
     needs: test
@@ -134,9 +136,9 @@ jobs:
           dry_run="$(supabase db push --linked --dry-run --skip-vault 2>&1)"
           printf '%s\n' "$dry_run"
           pending="$(printf '%s\n' "$dry_run" | grep -Eo '[0-9]{4}_[a-z0-9_]+' | sort -u || true)"
-          expected=$'0061_admin_completed_session_correction\n0062_admin_session_completion_and_delete\n0063_admin_membership_start_date_sync\n0064_add_month_week_template\n0065_remove_month_template_addition_rpcs\n0066_room_rentals'
+          expected=$'0061_admin_completed_session_correction\n0062_admin_session_completion_and_delete\n0063_admin_membership_start_date_sync\n0064_add_month_week_template\n0065_remove_month_template_addition_rpcs\n0066_room_rentals\n0067_room_rental_month_overwrite\n0068_parent_feedback\n0069_monthly_finance_summary'
           if [[ "$pending" != "$expected" ]]; then
-            echo "Refusing to push: expected only migrations 0061 through 0066 to be pending." >&2
+            echo "Refusing to push: expected only migrations 0061 through 0069 to be pending." >&2
             exit 1
           fi
       - name: Verify recovery point or explicit one-run override
@@ -171,6 +173,10 @@ jobs:
         run: supabase functions deploy admin-room-rentals --project-ref dtftytlyaqmxjgynicqs
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      - name: Deploy monthly finance Edge Function
+        run: supabase functions deploy admin-monthly-finance --project-ref dtftytlyaqmxjgynicqs
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       - name: Verify room rental database and Edge Function
         shell: bash
         env:
@@ -188,6 +194,23 @@ jobs:
           fi
           function_state="$(supabase functions list --project-ref dtftytlyaqmxjgynicqs --output-format json)"
           printf '%s' "$function_state" | jq -e '.functions | any(.[]; .slug == "admin-room-rentals" and .status == "ACTIVE" and .verify_jwt == true)' >/dev/null
+      - name: Verify monthly finance schema, Edge Function, and safe smoke response
+        shell: bash
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          set -euo pipefail
+          schema_state="$(supabase db query --linked --output-format json "select to_regclass('public.monthly_finance_student_rates') is not null as student_rates, to_regclass('public.monthly_finance_staff_rates') is not null as staff_rates, to_regclass('public.monthly_finance_entries') is not null as finance_entries, coalesce((select relrowsecurity from pg_class where oid = to_regclass('public.monthly_finance_entries')), false) as row_level_security, (select count(*) = 3 from pg_policies where schemaname = 'public' and tablename in ('monthly_finance_student_rates', 'monthly_finance_staff_rates', 'monthly_finance_entries') and cmd = 'SELECT') as finance_read_policies, has_table_privilege('authenticated', 'public.monthly_finance_entries', 'SELECT') as authenticated_can_read, has_table_privilege('authenticated', 'public.monthly_finance_entries', 'INSERT') as authenticated_can_insert;")"
+          printf '%s\n' "$schema_state"
+          printf '%s' "$schema_state" | jq -e '.rows[0] | .student_rates == true and .staff_rates == true and .finance_entries == true and .row_level_security == true and .finance_read_policies == true and .authenticated_can_read == true and .authenticated_can_insert == false' >/dev/null
+          function_state="$(supabase functions list --project-ref dtftytlyaqmxjgynicqs --output-format json)"
+          printf '%s' "$function_state" | jq -e '.functions | any(.[]; .slug == "admin-monthly-finance" and .status == "ACTIVE" and .verify_jwt == true)' >/dev/null
+          smoke_status="$(curl -sS -o /dev/null -w '%{http_code}' -X OPTIONS 'https://dtftytlyaqmxjgynicqs.supabase.co/functions/v1/admin-monthly-finance' -H 'Origin: https://daovanhung-dev.github.io' -H 'Access-Control-Request-Method: POST' -H 'Access-Control-Request-Headers: authorization, x-client-info, apikey, content-type')"
+          if [[ "$smoke_status" != "200" ]]; then
+            echo "Monthly finance Edge Function OPTIONS smoke check returned HTTP $smoke_status." >&2
+            exit 1
+          fi
       - name: Verify remote migration history
         run: supabase migration list --linked
         env:
