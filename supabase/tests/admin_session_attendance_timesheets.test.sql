@@ -1,6 +1,12 @@
 begin;
 
 select plan(54);
+select set_config(
+  'hvc.test.completed_session_start_at',
+  ((date_trunc('day', now() at time zone 'Asia/Ho_Chi_Minh') - interval '3 days' + interval '10 hours')
+    at time zone 'Asia/Ho_Chi_Minh')::text,
+  true
+);
 
 insert into auth.users (
   id, aud, role, email, encrypted_password, email_confirmed_at,
@@ -32,7 +38,7 @@ insert into public.sessions (id, class_id, scheduled_start_at, scheduled_end_at,
   ('f0590000-0000-0000-0000-000000000401', 'f0590000-0000-0000-0000-000000000303', now() - interval '2 days', now() - interval '2 days' + interval '2 hours', 'SCHEDULED'),
   ('f0590000-0000-0000-0000-000000000402', 'f0590000-0000-0000-0000-000000000303', now() + interval '1 hour', now() + interval '3 hours', 'SCHEDULED'),
   ('f0590000-0000-0000-0000-000000000403', 'f0590000-0000-0000-0000-000000000303', now() - interval '1 day', now() - interval '1 day' + interval '2 hours', 'CANCELLED'),
-  ('f0590000-0000-0000-0000-000000000404', 'f0590000-0000-0000-0000-000000000303', now() - interval '1 day', now() - interval '1 day' + interval '2 hours', 'COMPLETED'),
+  ('f0590000-0000-0000-0000-000000000404', 'f0590000-0000-0000-0000-000000000303', current_setting('hvc.test.completed_session_start_at')::timestamptz + interval '2 days', current_setting('hvc.test.completed_session_start_at')::timestamptz + interval '2 days' + interval '2 hours', 'COMPLETED'),
   ('f0590000-0000-0000-0000-000000000405', 'f0590000-0000-0000-0000-000000000303', now() - interval '30 minutes', now() + interval '1 hour', 'IN_PROGRESS'),
   ('f0590000-0000-0000-0000-000000000406', 'f0590000-0000-0000-0000-000000000303', now() - interval '3 hours', now() - interval '1 hour', 'IN_PROGRESS');
 insert into public.session_students (session_id, student_id) values
@@ -152,13 +158,13 @@ select ok(
 );
 select set_config('request.jwt.claim.sub', 'f0590000-0000-0000-0000-000000000004', true);
 select throws_ok($$select public.admin_correct_completed_session(
-  'f0590000-0000-0000-0000-000000000404', now() - interval '3 days', now() - interval '3 days' + interval '2 hours',
+  'f0590000-0000-0000-0000-000000000404', current_setting('hvc.test.completed_session_start_at')::timestamptz, current_setting('hvc.test.completed_session_start_at')::timestamptz + interval '2 hours',
   'QA-ROOM', 'QA forbidden', null,
   '[{"student_id":"f0590000-0000-0000-0000-000000000201","status":"PRESENT"}]'::jsonb
 )$$, 'P0001', 'FORBIDDEN', 'students cannot correct completed sessions');
 select set_config('request.jwt.claim.sub', 'f0590000-0000-0000-0000-000000000001', true);
 select lives_ok($$select public.admin_correct_completed_session(
-  'f0590000-0000-0000-0000-000000000401', now() - interval '3 days', now() - interval '3 days' + interval '2 hours',
+  'f0590000-0000-0000-0000-000000000401', current_setting('hvc.test.completed_session_start_at')::timestamptz, current_setting('hvc.test.completed_session_start_at')::timestamptz + interval '2 hours',
   'QA-CORRECTED-ROOM', 'QA corrected session note', null,
   '[{"student_id":"f0590000-0000-0000-0000-000000000201","status":"PRESENT","homework_score":8.5,"homework_note":"QA corrected homework","understanding_score":4,"attitude_score":5,"positive_feedback_count":1,"positive_feedback_raw":"QA feedback","comment":"QA corrected comment"}]'::jsonb
 )$$, 'completed session attendance and session information can be corrected atomically');
@@ -174,29 +180,29 @@ select ok(
 );
 select is((select count(*)::integer from public.audit_logs where entity_id = 'f0590000-0000-0000-0000-000000000401' and action = 'SESSION_COMPLETED_CORRECTION'), 1, 'completed-session correction writes an audit entry');
 select throws_ok($$select public.admin_correct_completed_session(
-  'f0590000-0000-0000-0000-000000000401', now() - interval '3 days', now() - interval '3 days' + interval '2 hours',
+  'f0590000-0000-0000-0000-000000000401', current_setting('hvc.test.completed_session_start_at')::timestamptz, current_setting('hvc.test.completed_session_start_at')::timestamptz + interval '2 hours',
   'QA-CORRECTED-ROOM', 'QA must roll back', null,
   '[{"student_id":"f0590000-0000-0000-0000-000000000201","status":"PRESENT","homework_score":11}]'::jsonb
 )$$, 'P0001', 'INVALID_HOMEWORK_SCORE', 'invalid scores reject the whole correction');
 select ok((select session_note = 'QA corrected session note' from public.sessions where id = 'f0590000-0000-0000-0000-000000000401') and (select homework_score = 8.5 from public.student_attendances where session_id = 'f0590000-0000-0000-0000-000000000401'), 'invalid correction leaves existing session and attendance values unchanged');
 select throws_ok($$select public.admin_correct_completed_session(
-  'f0590000-0000-0000-0000-000000000401', now() - interval '3 days', now() - interval '3 days' + interval '2 hours',
+  'f0590000-0000-0000-0000-000000000401', current_setting('hvc.test.completed_session_start_at')::timestamptz, current_setting('hvc.test.completed_session_start_at')::timestamptz + interval '2 hours',
   'QA-CORRECTED-ROOM', 'QA wrong roster', null,
   '[{"student_id":"f0590000-0000-0000-0000-000000000202","status":"PRESENT"}]'::jsonb
 )$$, 'P0001', 'SESSION_ROSTER_MISMATCH', 'correction cannot change the saved student roster');
 select throws_ok($$select public.admin_correct_completed_session(
-  'f0590000-0000-0000-0000-000000000401', now() - interval '1 day', now() - interval '1 day' + interval '2 hours',
+  'f0590000-0000-0000-0000-000000000401', current_setting('hvc.test.completed_session_start_at')::timestamptz + interval '2 days', current_setting('hvc.test.completed_session_start_at')::timestamptz + interval '2 days' + interval '2 hours',
   'QA-CORRECTED-ROOM', 'QA schedule conflict', null,
   '[{"student_id":"f0590000-0000-0000-0000-000000000201","status":"PRESENT"}]'::jsonb
 )$$, 'P0001', 'SCHEDULE_CONFLICT', 'overlapping completed session cannot be moved into a class conflict');
 select is((select scheduled_start_at < now() - interval '2 days' and session_note = 'QA corrected session note' from public.sessions where id = 'f0590000-0000-0000-0000-000000000401'), true, 'schedule conflict rolls back the attempted correction');
 select throws_ok($$select public.admin_correct_completed_session(
-  'f0590000-0000-0000-0000-000000000404', now() - interval '1 day', now() - interval '1 day' + interval '2 hours',
+  'f0590000-0000-0000-0000-000000000404', current_setting('hvc.test.completed_session_start_at')::timestamptz + interval '2 days', current_setting('hvc.test.completed_session_start_at')::timestamptz + interval '2 days' + interval '2 hours',
   'QA-ROOM', 'QA attendance incomplete', null,
   '[{"student_id":"f0590000-0000-0000-0000-000000000201","status":"PRESENT"}]'::jsonb
 )$$, 'P0001', 'SESSION_ATTENDANCE_INCOMPLETE', 'completed session without complete attendance cannot be corrected');
 select throws_ok($$select public.admin_correct_completed_session(
-  'f0590000-0000-0000-0000-000000000402', now() - interval '3 days', now() - interval '3 days' + interval '2 hours',
+  'f0590000-0000-0000-0000-000000000402', current_setting('hvc.test.completed_session_start_at')::timestamptz, current_setting('hvc.test.completed_session_start_at')::timestamptz + interval '2 hours',
   'QA-ROOM', 'QA not completed', null,
   '[{"student_id":"f0590000-0000-0000-0000-000000000201","status":"PRESENT"}]'::jsonb
 )$$, 'P0001', 'SESSION_NOT_COMPLETED', 'scheduled sessions cannot use the completed-session correction RPC');
