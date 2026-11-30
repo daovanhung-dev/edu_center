@@ -17,6 +17,7 @@ import ClassesPage from '../src/modules/admin/pages/ClassesPage.vue'
 import ClassDetailPage from '../src/modules/admin/pages/ClassDetailPage.vue'
 import AdminSessionsPage from '../src/modules/admin/pages/AdminSessionsPage.vue'
 import AdminMonthlySummaryPage from '../src/modules/admin/pages/AdminMonthlySummaryPage.vue'
+import { monthlySummaryPaths, monthlySummaryScreens } from '../src/modules/admin/monthly-summary-routes'
 import AdminTimesheetsPage from '../src/modules/admin/pages/AdminTimesheetsPage.vue'
 import ParentFeedbackInboxPage from '../src/modules/admin/pages/ParentFeedbackInboxPage.vue'
 import StaffSessionsPage from '../src/modules/staff/pages/SessionsPage.vue'
@@ -37,7 +38,12 @@ const routes = [
   { path: '/admin/classes', component: AppLayout, children: [{ path: '', component: ClassesPage }] },
   { path: '/admin/classes/:classId', component: AppLayout, children: [{ path: '', component: ClassDetailPage }] },
   { path: '/admin/sessions', component: AppLayout, children: [{ path: '', component: AdminSessionsPage }] },
-  { path: '/admin/monthly-summary', component: AppLayout, children: [{ path: '', component: AdminMonthlySummaryPage }] },
+  { path: monthlySummaryPaths.root, redirect: (to) => ({ path: monthlySummaryPaths.classes, query: to.query }) },
+  ...monthlySummaryScreens.map((screen) => ({
+    path: screen.path,
+    component: AppLayout,
+    children: [{ path: '', component: AdminMonthlySummaryPage }],
+  })),
   { path: '/admin/timesheets', component: AppLayout, children: [{ path: '', component: AdminTimesheetsPage }] },
   { path: '/admin/parent-feedback', component: AppLayout, children: [{ path: '', component: ParentFeedbackInboxPage }] },
   { path: '/staff/sessions', component: AppLayout, children: [{ path: '', component: StaffSessionsPage }] },

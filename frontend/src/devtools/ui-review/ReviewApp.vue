@@ -5,6 +5,7 @@ import AppErrorBanner from '@/app/components/AppErrorBanner.vue'
 import AppToastHost from '@/app/components/AppToastHost.vue'
 import { useAuthStore, type ReviewRole } from './mock-auth.store'
 import { reviewState, setReviewMode, type ReviewMode } from './review-state'
+import { monthlySummaryPaths, monthlySummaryScreens } from '@/modules/admin/monthly-summary-routes'
 
 const pages: Array<{ label: string; path: string; role: ReviewRole }> = [
   { label: 'Admin · Học sinh', path: '/admin/students', role: 'ADMIN' },
@@ -13,7 +14,7 @@ const pages: Array<{ label: string; path: string; role: ReviewRole }> = [
   { label: 'Admin · Lớp học', path: '/admin/classes', role: 'ADMIN' },
   { label: 'Admin · Chi tiết lớp', path: '/admin/classes/qa-class-1', role: 'ADMIN' },
   { label: 'Admin · Lịch buổi học', path: '/admin/sessions', role: 'ADMIN' },
-  { label: 'Admin · Tổng kết tháng', path: '/admin/monthly-summary', role: 'ADMIN' },
+  ...monthlySummaryScreens.map((screen) => ({ label: `Admin · ${screen.group}: ${screen.label}`, path: screen.path, role: 'ADMIN' as const })),
   { label: 'Admin · Duyệt công', path: '/admin/timesheets', role: 'ADMIN' },
   { label: 'Admin · Phản hồi phụ huynh', path: '/admin/parent-feedback', role: 'ADMIN' },
   { label: 'Phụ huynh · Gửi ý kiến', path: '/parent-feedback', role: 'ADMIN' },

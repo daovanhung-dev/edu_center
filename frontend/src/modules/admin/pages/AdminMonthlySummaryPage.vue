@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '@/app/components/AppIcon.vue'
 import AppPageHeader from '@/app/components/AppPageHeader.vue'
 import AppState from '@/app/components/AppState.vue'
@@ -16,11 +17,12 @@ import {
   type MonthlyFinanceDirection,
   type MonthlyFinancePaymentMethod,
 } from '@/services/commands'
-import { getMonthlySummary } from '@/services/data-queries'
+import { getMonthlyFinanceSummary, getMonthlyLearningSummary } from '@/services/data-queries'
 import type { AttendanceStatus, SessionStatus } from '@/shared/types/domain'
-import type { MonthlyFinanceEntry, MonthlySummary, MonthlySummaryStaffPay, MonthlySummaryStudentFee } from '@/shared/utils/monthly-summary'
+import type { MonthlyFinanceEntry, MonthlySummary, MonthlySummaryPerformance, MonthlySummaryStaffPay, MonthlySummaryStudentFee } from '@/shared/utils/monthly-summary'
 import { normalizeAppError } from '@/shared/utils/errors'
 import { formatBusinessDate, getBusinessDateKey, formatBusinessMonth, shiftCalendarMonth } from '@/shared/utils/session-calendar'
+import { monthlySummaryPaths, monthlySummaryScreens } from '@/modules/admin/monthly-summary-routes'
 
 const sessionStatuses: Array<{ key: SessionStatus; label: string; color: string }> = [
   { key: 'COMPLETED', label: 'Hoàn tất', color: 'completed' },
@@ -44,7 +46,32 @@ const paymentMethods: Array<{ value: MonthlyFinancePaymentMethod; label: string 
 
 const percentageFormat = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 1 })
 const moneyFormat = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 0 })
-const selectedMonth = ref(getBusinessDateKey(new Date()).slice(0, 7))
+const route = useRoute()
+const router = useRouter()
+
+type MonthlyScreen = 'learning-class' | 'learning-student' | 'finance-tuition' | 'finance-staff' | 'finance-cash'
+
+const screen = computed<MonthlyScreen>(() => {
+  if (route.path === monthlySummaryPaths.students) return 'learning-student'
+  if (route.path === monthlySummaryPaths.tuition) return 'finance-tuition'
+  if (route.path === monthlySummaryPaths.staffPay) return 'finance-staff'
+  if (route.path === monthlySummaryPaths.cashFlow) return 'finance-cash'
+  return 'learning-class'
+})
+const screenHeading = computed(() => ({
+  'learning-class': { title: 'Tình hình học tập theo lớp', description: 'Theo dõi buổi học, chuyên cần và điểm BTVN từng lớp.' },
+  'learning-student': { title: 'Tình hình học tập theo học sinh', description: 'So sánh chuyên cần và điểm BTVN theo từng học sinh.' },
+  'finance-tuition': { title: 'Học phí', description: 'Quản lý mức thu, thanh toán và công nợ học phí trong tháng.' },
+  'finance-staff': { title: 'Lương', description: 'Theo dõi số buổi, mức trả và thanh toán theo nhân sự, lớp.' },
+  'finance-cash': { title: 'Thu chi khác', description: 'Ghi nhận và xem các khoản thu chi thực tế trong tháng.' },
+}[screen.value]))
+
+function monthFromRoute(value: unknown): string | null {
+  const month = Array.isArray(value) ? value[0] : value
+  return typeof month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? month : null
+}
+
+const selectedMonth = ref(monthFromRoute(route.query.month) ?? getBusinessDateKey(new Date()).slice(0, 7))
 const summary = ref<MonthlySummary | null>(null)
 const loading = ref(false)
 const errorMessage = ref('')
@@ -70,6 +97,8 @@ const entryForm = reactive({
   staff_id: '',
 })
 const editingEntryId = ref('')
+const studentSearch = ref('')
+const studentClassFilter = ref('')
 let requestVersion = 0
 
 function defaultDateForMonth(monthKey: string) {
@@ -88,10 +117,39 @@ const uniqueStaff = computed(() => {
   for (const item of summary.value?.staffPays ?? []) byId.set(item.staffId, { id: item.staffId, name: item.staffName })
   return [...byId.values()].sort((left, right) => left.name.localeCompare(right.name, 'vi'))
 })
-const missingRateCount = computed(() => (usesClassSessionTuition.value
+const missingTuitionRateCount = computed(() => usesClassSessionTuition.value
   ? Math.max(0, (summary.value?.classes.length ?? 0) - (summary.value?.classTuitionRates.length ?? 0))
   : (summary.value?.studentFees.filter((row) => row.monthlyFee === null).length ?? 0))
-  + (summary.value?.staffPays.filter((row) => row.sessionFee === null).length ?? 0))
+const missingStaffRateCount = computed(() => summary.value?.staffPays.filter((row) => row.sessionFee === null).length ?? 0)
+const tuitionBalanceTotal = computed(() => (summary.value?.studentFees ?? []).reduce((total, row) => total + (row.balance ?? 0), 0))
+const staffBalanceTotal = computed(() => (summary.value?.staffPays ?? []).reduce((total, row) => total + (row.balance ?? 0), 0))
+const studentCharts = computed(() => {
+  const search = studentSearch.value.trim().toLocaleLowerCase('vi')
+  return (summary.value?.students ?? []).flatMap((student) => {
+    const classRows = studentClassFilter.value
+      ? student.classBreakdown.filter((row) => row.classId === studentClassFilter.value)
+      : []
+    const classLabel = studentClassFilter.value
+      ? classRows.map((row) => row.classCode || row.className).join(', ')
+      : student.classBreakdown.map((row) => row.classCode || row.className).join(', ')
+    const rows = studentClassFilter.value
+      ? classRows.map((performance) => ({
+          id: `${student.id}:${performance.classId}`,
+          name: student.name,
+          code: student.code,
+          classLabel,
+          performance: performance as MonthlySummaryPerformance,
+        }))
+      : [{
+          id: student.id,
+          name: student.name,
+          code: student.code,
+          classLabel,
+          performance: student as MonthlySummaryPerformance,
+        }]
+    return rows.filter((row) => !search || `${row.name} ${row.code ?? ''}`.toLocaleLowerCase('vi').includes(search))
+  })
+})
 
 function formatRate(value: number | null) {
   return value === null ? '—' : `${percentageFormat.format(value * 100)}%`
@@ -147,7 +205,9 @@ async function load(monthKey = selectedMonth.value) {
   errorMessage.value = ''
   actionMessage.value = ''
   try {
-    const result = await getMonthlySummary(monthKey)
+    const result = screen.value.startsWith('learning-')
+      ? await getMonthlyLearningSummary(monthKey)
+      : await getMonthlyFinanceSummary(monthKey)
     if (currentRequest === requestVersion) {
       summary.value = result
       syncDrafts(result)
@@ -165,6 +225,10 @@ async function load(monthKey = selectedMonth.value) {
 
 function changeMonth(amount: number) {
   selectedMonth.value = shiftCalendarMonth(`${selectedMonth.value}-01`, amount).slice(0, 7)
+}
+
+function screenDestination(path: string) {
+  return { path, query: { ...route.query, month: selectedMonth.value } }
 }
 
 async function runAction(action: () => Promise<unknown>, successMessage: string | ((result: any) => string)) {
@@ -345,7 +409,14 @@ watch(selectedMonth, (monthKey) => {
   const date = defaultDateForMonth(monthKey)
   paymentDate.value = date
   if (!editingEntryId.value) entryForm.transaction_date = date
+  if (monthFromRoute(route.query.month) !== monthKey) {
+    void router.replace({ path: route.path, query: { ...route.query, month: monthKey } })
+  }
   void load(monthKey)
+})
+watch(() => route.query.month, (value) => {
+  const month = monthFromRoute(value)
+  if (month && month !== selectedMonth.value) selectedMonth.value = month
 })
 onMounted(() => { void load() })
 onBeforeUnmount(() => { requestVersion += 1 })
@@ -356,8 +427,8 @@ onBeforeUnmount(() => { requestVersion += 1 })
     <AppPageHeader
       id="monthly-summary-title"
       eyebrow="Hoạt động trung tâm"
-      title="Tổng kết tháng"
-      description="Tổng hợp lớp học, nhân sự và dòng tiền trong cùng một trang."
+      :title="screenHeading.title"
+      :description="screenHeading.description"
     >
       <template #actions>
         <div class="monthly-summary-controls" aria-label="Chọn tháng tổng kết">
@@ -369,22 +440,38 @@ onBeforeUnmount(() => { requestVersion += 1 })
           <button class="btn btn-outline-primary" type="button" aria-label="Tháng sau" :disabled="loading || actionBusy" @click="changeMonth(1)">
             <AppIcon name="chevron" :size="16" class="monthly-summary-controls__next" />
           </button>
-          <button class="btn btn-outline-primary monthly-summary-controls__refresh" type="button" :disabled="loading || actionBusy" @click="load()">
-            <AppIcon name="refresh" :size="16" /> Làm mới
+          <button class="btn btn-outline-primary monthly-summary-controls__refresh" type="button" aria-label="Làm mới tổng kết" :disabled="loading || actionBusy" @click="load()">
+            <AppIcon name="refresh" :size="16" /><span class="monthly-summary-controls__refresh-label">Làm mới</span>
           </button>
         </div>
       </template>
     </AppPageHeader>
 
+    <nav class="monthly-summary-navigation" aria-label="Màn hình tổng kết tháng">
+      <div class="monthly-summary-navigation__group">
+        <span>Học tập</span>
+        <RouterLink v-for="item in monthlySummaryScreens.filter((item) => item.group === 'Học tập')" :key="item.path" :to="screenDestination(item.path)">
+          <AppIcon :name="item.icon" :size="16" />{{ item.label }}
+        </RouterLink>
+      </div>
+      <div class="monthly-summary-navigation__group">
+        <span>Tài chính</span>
+        <RouterLink v-for="item in monthlySummaryScreens.filter((item) => item.group === 'Tài chính')" :key="item.path" :to="screenDestination(item.path)">
+          <AppIcon :name="item.icon" :size="16" />{{ item.label }}
+        </RouterLink>
+      </div>
+    </nav>
+
     <AppState v-if="loading" kind="loading" title="Đang tải tổng kết" :message="`Đang tổng hợp dữ liệu ${selectedMonthLabel}.`" />
     <AppState v-else-if="errorMessage" kind="error" title="Chưa tải được tổng kết" :message="errorMessage" @retry="load()" />
     <template v-else-if="summary">
       <p v-if="actionMessage" class="monthly-summary-feedback" :class="{ 'monthly-summary-feedback--error': actionError }" role="status">{{ actionMessage }}</p>
-      <div v-if="!hasSessions" class="monthly-summary-empty-note" role="status">
+      <div v-if="screen.startsWith('learning-') && !hasSessions" class="monthly-summary-empty-note" role="status">
         <AppIcon name="info" :size="19" />
-        <span>Chưa có buổi học trong {{ selectedMonthLabel }}. Các chỉ số lớp và nhân sự đang bằng 0.</span>
+        <span>Chưa có buổi học trong {{ selectedMonthLabel }}. Các chỉ số học tập đang bằng 0.</span>
       </div>
 
+      <template v-if="screen === 'learning-class'">
       <section class="monthly-summary-session-card" aria-labelledby="monthly-summary-sessions-title">
         <div class="monthly-summary-section-heading">
           <div><p class="monthly-summary-eyebrow">{{ selectedMonthLabel }}</p><h2 id="monthly-summary-sessions-title">Buổi học</h2></div>
@@ -450,9 +537,62 @@ onBeforeUnmount(() => { requestVersion += 1 })
         </div>
         <AppState v-else kind="empty" title="Chưa có lớp trong tháng" message="Chưa có lịch học hoặc membership hiệu lực để hiển thị theo lớp." />
       </section>
+      </template>
 
-      <section class="monthly-summary-panel" aria-labelledby="monthly-summary-staff-title">
+      <section v-else-if="screen === 'learning-student'" class="monthly-summary-section" aria-labelledby="monthly-summary-student-title">
+        <div class="monthly-summary-section-heading">
+          <div><p class="monthly-summary-eyebrow">{{ selectedMonthLabel }}</p><h2 id="monthly-summary-student-title">Biểu đồ theo học sinh</h2></div>
+          <span class="monthly-summary-section-note">{{ studentCharts.length }} học sinh</span>
+        </div>
+        <div class="monthly-summary-student-filters">
+          <label>Tìm học sinh<input v-model="studentSearch" type="search" placeholder="Nhập tên hoặc mã học sinh" /></label>
+          <label>Lọc theo lớp<select v-model="studentClassFilter"><option value="">Tất cả lớp</option><option v-for="classRow in summary.classes" :key="classRow.id" :value="classRow.id">{{ classRow.code || classRow.name }}</option></select></label>
+        </div>
+        <div v-if="studentCharts.length" class="monthly-summary-class-grid monthly-summary-student-grid">
+          <article v-for="row in studentCharts" :key="row.id" class="monthly-summary-panel monthly-summary-class-card monthly-summary-student-card">
+            <div class="monthly-summary-class-card__header">
+              <div><h3>{{ row.name }}</h3><p>{{ row.code || 'Chưa có mã học sinh' }}<span v-if="row.classLabel"> · {{ row.classLabel }}</span></p></div>
+              <span>{{ row.performance.completedSessionCount }} buổi hoàn tất</span>
+            </div>
+            <div class="monthly-summary-chart-pair">
+              <div class="monthly-summary-chart" role="img" :aria-label="`Biểu đồ chuyên cần của ${row.name}`">
+                <h4>Chuyên cần</h4>
+                <div class="monthly-summary-bars">
+                  <div v-for="status in attendanceStatuses" :key="status.key" class="monthly-summary-bar-column">
+                    <strong>{{ row.performance.attendanceCounts[status.key] }}</strong>
+                    <div class="monthly-summary-bar-track"><span class="monthly-summary-bar" :class="`monthly-summary-bar--${status.color}`" :style="{ height: `${Math.max(4, (row.performance.attendanceCounts[status.key] / Math.max(1, ...Object.values(row.performance.attendanceCounts))) * 100)}%` }"></span></div>
+                    <small>{{ status.label }}</small>
+                  </div>
+                </div>
+                <p>Tỷ lệ: <strong>{{ formatRate(row.performance.attendanceRate) }}</strong> · Độ phủ {{ row.performance.attendanceRecordedCount }}/{{ row.performance.attendanceRosterCount }}</p>
+              </div>
+              <div class="monthly-summary-chart monthly-summary-chart--homework" role="img" :aria-label="`Điểm BTVN trung bình của ${row.name}`">
+                <h4>Điểm BTVN</h4>
+                <div class="monthly-summary-score-chart">
+                  <strong>{{ row.performance.homeworkScoreAverage === null ? '—' : percentageFormat.format(row.performance.homeworkScoreAverage) }}</strong>
+                  <div class="monthly-summary-score-track"><span :style="{ height: `${row.performance.homeworkScoreAverage === null ? 0 : Math.max(3, row.performance.homeworkScoreAverage * 10)}%` }"></span></div>
+                  <small>{{ row.performance.homeworkScoreCount }} điểm đã nhập</small>
+                </div>
+              </div>
+            </div>
+          </article>
+        </div>
+        <AppState v-else kind="empty" title="Không có dữ liệu học sinh" message="Tháng này chưa có học sinh trong roster của buổi học hoàn tất phù hợp với bộ lọc." />
+        <p class="monthly-summary-footnote">Tỷ lệ chuyên cần tính Có mặt + Đi muộn trên Có mặt + Đi muộn + Vắng; Có phép hiển thị riêng. Điểm BTVN chỉ tính các điểm đã nhập, trên thang 10.</p>
+      </section>
+
+      <section v-if="screen === 'finance-staff'" class="monthly-summary-panel" aria-labelledby="monthly-summary-staff-title">
         <div class="monthly-summary-section-heading"><div><p class="monthly-summary-eyebrow">Nhân sự</p><h2 id="monthly-summary-staff-title">Số buổi và lương theo lớp</h2></div></div>
+        <div class="monthly-summary-cash-grid monthly-summary-cash-grid--three">
+          <article><span>Lương phải trả</span><strong>{{ formatMoney(summary.staffDueTotal) }}</strong></article>
+          <article><span>Đã trả</span><strong>{{ formatMoney(summary.staffPaidTotal) }}</strong></article>
+          <article><span>Còn lại</span><strong>{{ formatMoney(staffBalanceTotal) }}</strong></article>
+        </div>
+        <div class="monthly-summary-payment-settings">
+          <label>Ngày ghi trả<input v-model="paymentDate" type="date" /></label>
+          <label>Hình thức thanh toán<select v-model="paymentMethod"><option v-for="method in paymentMethods" :key="method.value" :value="method.value">{{ method.label }}</option></select></label>
+        </div>
+        <p v-if="missingStaffRateCount" class="monthly-summary-missing-note">{{ missingStaffRateCount }} mức lương/buổi chưa nhập. Có thể sao chép mức tháng trước ở màn Học phí hoặc nhập trực tiếp trong bảng.</p>
         <div class="monthly-summary-table-wrap">
           <table class="monthly-summary-table">
             <thead><tr><th>Lớp</th><th>Nhân sự</th><th>Buổi hoàn tất</th><th>Lương/buổi</th><th>Phải trả</th><th>Đã trả</th><th>Còn lại</th><th></th></tr></thead>
@@ -470,13 +610,23 @@ onBeforeUnmount(() => { requestVersion += 1 })
         </div>
       </section>
 
-      <section class="monthly-summary-panel" aria-labelledby="monthly-summary-tuition-title">
+      <section v-if="screen === 'finance-tuition'" class="monthly-summary-panel" aria-labelledby="monthly-summary-tuition-title">
         <div class="monthly-summary-section-heading">
           <div><p class="monthly-summary-eyebrow">Học phí</p><h2 id="monthly-summary-tuition-title">{{ usesClassSessionTuition ? 'Phải thu theo lớp' : 'Phải thu theo học sinh' }}</h2></div>
           <button class="btn btn-outline-primary" type="button" :disabled="actionBusy" @click="copyRates"><AppIcon name="refresh" :size="15" /> Sao chép mức tháng trước</button>
         </div>
         <p v-if="usesClassSessionTuition" class="monthly-summary-footnote monthly-summary-footnote--top">Nhập giá mỗi buổi cho lớp. Chọn học sinh để đặt giảm giá riêng; số phải thu tính theo các buổi không bị hủy trong thời gian membership hiệu lực.</p>
         <p v-else class="monthly-summary-footnote monthly-summary-footnote--top">Nhập mức tháng theo từng học sinh. Số phải thu được phân bổ theo số buổi không bị hủy trong thời gian membership hiệu lực.</p>
+        <div class="monthly-summary-cash-grid monthly-summary-cash-grid--three">
+          <article><span>Học phí phải thu</span><strong>{{ formatMoney(summary.tuitionDueTotal) }}</strong></article>
+          <article><span>Đã thu</span><strong>{{ formatMoney(summary.tuitionPaidTotal) }}</strong></article>
+          <article><span>Còn lại</span><strong>{{ formatMoney(tuitionBalanceTotal) }}</strong></article>
+        </div>
+        <div class="monthly-summary-payment-settings">
+          <label>Ngày ghi thu<input v-model="paymentDate" type="date" /></label>
+          <label>Hình thức thanh toán<select v-model="paymentMethod"><option v-for="method in paymentMethods" :key="method.value" :value="method.value">{{ method.label }}</option></select></label>
+        </div>
+        <p v-if="missingTuitionRateCount" class="monthly-summary-missing-note">{{ missingTuitionRateCount }} mức học phí chưa nhập. Sao chép mức tháng trước hoặc nhập trực tiếp trong bảng.</p>
         <div v-for="classRow in summary.classes" :key="`fees:${classRow.id}`" class="monthly-summary-class-fees">
           <h3>{{ classRow.code || classRow.name }} <span>{{ classRow.name }}</span></h3>
           <div v-if="usesClassSessionTuition" class="monthly-summary-class-tuition-controls">
@@ -536,20 +686,13 @@ onBeforeUnmount(() => { requestVersion += 1 })
         <AppState v-if="!summary.studentFees.length" kind="empty" title="Chưa có học sinh trong tháng" message="Tháng này chưa có membership hiệu lực để nhập học phí." />
       </section>
 
-      <section class="monthly-summary-panel" aria-labelledby="monthly-summary-cash-title">
+      <section v-if="screen === 'finance-cash'" class="monthly-summary-panel" aria-labelledby="monthly-summary-cash-title">
         <div class="monthly-summary-section-heading"><div><p class="monthly-summary-eyebrow">Dòng tiền thực tế</p><h2 id="monthly-summary-cash-title">Các khoản thu chi</h2></div></div>
-        <div class="monthly-summary-cash-grid">
+        <div class="monthly-summary-cash-grid monthly-summary-cash-grid--three">
           <article><span>Tổng thu</span><strong>{{ formatMoney(summary.incomeTotal) }}</strong></article>
           <article><span>Tổng chi</span><strong>{{ formatMoney(summary.expenseTotal) }}</strong></article>
           <article><span>Chênh lệch</span><strong :class="{ 'monthly-summary-negative': summary.financeBalance < 0 }">{{ formatMoney(summary.financeBalance) }}</strong></article>
-          <article><span>Học phí phải thu</span><strong>{{ formatMoney(summary.tuitionDueTotal) }}</strong><small>Đã thu {{ formatMoney(summary.tuitionPaidTotal) }}</small></article>
-          <article><span>Lương phải trả</span><strong>{{ formatMoney(summary.staffDueTotal) }}</strong><small>Đã trả {{ formatMoney(summary.staffPaidTotal) }}</small></article>
         </div>
-        <div class="monthly-summary-payment-settings">
-          <label>Ngày ghi thu/trả<input v-model="paymentDate" type="date" /></label>
-          <label>Hình thức thanh toán<select v-model="paymentMethod"><option v-for="method in paymentMethods" :key="method.value" :value="method.value">{{ method.label }}</option></select></label>
-        </div>
-        <p v-if="missingRateCount" class="monthly-summary-missing-note">Còn {{ missingRateCount }} mức học phí/lương chưa nhập. Sao chép tháng trước hoặc nhập trực tiếp trong bảng.</p>
 
         <form id="monthly-finance-entry-form" class="monthly-summary-entry-form" @submit.prevent="saveEntry">
           <h3>{{ editingEntryId ? 'Sửa khoản thu/chi' : 'Thêm khoản thu/chi' }}</h3>
@@ -590,6 +733,12 @@ onBeforeUnmount(() => { requestVersion += 1 })
 
 <style scoped>
 .monthly-summary-page { display: grid; gap: 18px; }
+.monthly-summary-navigation { display: flex; flex-wrap: wrap; gap: 16px; border-bottom: 1px solid var(--color-border); padding: 0 0 12px; }
+.monthly-summary-navigation__group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.monthly-summary-navigation__group > span { margin-right: 3px; color: var(--color-text-secondary); font-size: 10px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
+.monthly-summary-navigation__group a { display: inline-flex; min-height: 34px; align-items: center; gap: 6px; border: 1px solid transparent; border-radius: 8px; padding: 6px 9px; color: var(--color-text-secondary); font-size: 12px; font-weight: 600; text-decoration: none; }
+.monthly-summary-navigation__group a:hover { background: #f1f6f5; color: var(--color-primary-active); }
+.monthly-summary-navigation__group a.router-link-active { border-color: #d3e7e3; color: var(--color-primary-active); background: var(--color-primary-soft); }
 .monthly-summary-controls { display: flex; align-items: center; gap: 8px; }
 .monthly-summary-controls__input { width: 168px; min-height: 40px; font-weight: 650; }
 .monthly-summary-controls__previous { transform: rotate(180deg); }
@@ -623,6 +772,11 @@ onBeforeUnmount(() => { requestVersion += 1 })
 .monthly-summary-footnote { margin: 15px 0 0; border-top: 1px solid var(--color-border); padding-top: 12px; color: var(--color-text-secondary); font-size: 11px; line-height: 1.5; }
 .monthly-summary-footnote--top { margin-top: -7px; margin-bottom: 14px; border: 0; padding: 0; }
 .monthly-summary-class-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.monthly-summary-student-filters { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(200px, .5fr); gap: 12px; margin: 0 0 14px; }
+.monthly-summary-student-filters label { display: grid; gap: 5px; color: var(--color-text-secondary); font-size: 11px; font-weight: 650; }
+.monthly-summary-student-filters input, .monthly-summary-student-filters select { min-height: 38px; border: 1px solid var(--color-border); border-radius: 8px; padding: 7px 9px; color: var(--color-text); background: #fff; font-size: 12px; }
+.monthly-summary-student-card { padding: 17px; }
+.monthly-summary-student-card .monthly-summary-class-card__header p span { display: inline; }
 .monthly-summary-class-card { padding: 17px; }
 .monthly-summary-class-card__header { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
 .monthly-summary-class-card__header h3, .monthly-summary-class-fees h3, .monthly-summary-entry-form h3 { margin: 0; font-size: 15px; }
@@ -662,6 +816,7 @@ onBeforeUnmount(() => { requestVersion += 1 })
 .monthly-summary-class-tuition-controls__discount .monthly-summary-rate-editor { flex-wrap: wrap; }
 .monthly-summary-class-tuition-controls__discount .monthly-summary-rate-editor input { width: 75px; min-width: 65px; }
 .monthly-summary-cash-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 9px; }
+.monthly-summary-cash-grid--three { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 14px; }
 .monthly-summary-cash-grid article { display: grid; gap: 5px; border: 1px solid #e7eeeb; border-radius: 11px; padding: 11px; }
 .monthly-summary-cash-grid strong { font-size: 14px; }.monthly-summary-cash-grid small { color: var(--color-text-secondary); font-size: 10px; }
 .monthly-summary-negative { color: #be4040; }
@@ -686,6 +841,8 @@ onBeforeUnmount(() => { requestVersion += 1 })
   .monthly-summary-page { gap: 13px; }.monthly-summary-controls { width: 100%; }.monthly-summary-controls__input { min-width: 0; flex: 1; }.monthly-summary-controls__refresh { padding-inline: 10px; }
   .monthly-summary-session-card, .monthly-summary-panel { border-radius: 15px; padding: 16px; }.monthly-summary-status-grid { gap: 8px; }.monthly-summary-status { grid-template-columns: auto 1fr auto; gap: 6px; padding: 11px 9px; }.monthly-summary-status__label { font-size: 11px; }
   .monthly-summary-section-heading { align-items: flex-start; }.monthly-summary-section-heading > .btn { white-space: nowrap; font-size: 11px; }.monthly-summary-class-tuition-controls { grid-template-columns: 1fr; }
-  .monthly-summary-cash-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }.monthly-summary-entry-form__grid { grid-template-columns: 1fr 1fr; }.monthly-summary-entry-form__description { grid-column: span 2; }
+  .monthly-summary-navigation { gap: 8px; }.monthly-summary-navigation__group { gap: 4px; }.monthly-summary-navigation__group > span { width: 100%; }
+  .monthly-summary-student-filters { grid-template-columns: 1fr; }.monthly-summary-cash-grid, .monthly-summary-cash-grid--three { grid-template-columns: repeat(2, minmax(0, 1fr)); }.monthly-summary-entry-form__grid { grid-template-columns: 1fr 1fr; }.monthly-summary-entry-form__description { grid-column: span 2; }
 }
+@media (max-width: 430px) { .monthly-summary-controls__refresh-label { display: none; } }
 </style>

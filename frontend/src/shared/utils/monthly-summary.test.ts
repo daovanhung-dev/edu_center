@@ -32,6 +32,40 @@ describe('monthly summary', () => {
     expect(summary.completedClassCount).toBe(1)
   })
 
+  it('aggregates completed-session learning charts by student across classes without double counting roster duplicates', () => {
+    const student = { id: 'qa-student', student_code: 'QA-S1', full_name: 'QA An' }
+    const summary = buildMonthlySummary('2026-11', [
+      { id: 'qa-c1-s1', class_id: 'qa-class-1', status: 'COMPLETED', scheduled_start_at: '2026-11-02T10:00:00+07:00', classes: { id: 'qa-class-1', code: 'QA-1', name: 'QA Toán' } },
+      { id: 'qa-c1-s2', class_id: 'qa-class-1', status: 'COMPLETED', scheduled_start_at: '2026-11-09T10:00:00+07:00', classes: { id: 'qa-class-1', code: 'QA-1', name: 'QA Toán' } },
+      { id: 'qa-c2-s1', class_id: 'qa-class-2', status: 'COMPLETED', scheduled_start_at: '2026-11-03T10:00:00+07:00', classes: { id: 'qa-class-2', code: 'QA-2', name: 'QA Anh' } },
+      { id: 'qa-scheduled', class_id: 'qa-class-2', status: 'SCHEDULED', scheduled_start_at: '2026-11-20T10:00:00+07:00' },
+      { id: 'qa-cancelled', class_id: 'qa-class-2', status: 'CANCELLED', scheduled_start_at: '2026-11-25T10:00:00+07:00' },
+    ], [
+      { session_id: 'qa-c1-s1', student_id: student.id, students: student, student_attendances: { status: 'PRESENT', homework_score: 8 } },
+      { session_id: 'qa-c1-s1', student_id: student.id, students: student, student_attendances: { status: 'PRESENT', homework_score: 8 } },
+      { session_id: 'qa-c1-s2', student_id: student.id, students: student, student_attendances: { status: 'ABSENT', homework_score: null } },
+      { session_id: 'qa-c2-s1', student_id: student.id, students: student, student_attendances: { status: 'EXCUSED', homework_score: 6 } },
+      { session_id: 'qa-scheduled', student_id: student.id, students: student, student_attendances: { status: 'PRESENT', homework_score: 10 } },
+    ])
+
+    expect(summary.students).toHaveLength(1)
+    expect(summary.students[0]).toMatchObject({
+      id: student.id,
+      name: student.full_name,
+      completedSessionCount: 3,
+      attendanceCounts: { PRESENT: 1, LATE: 0, ABSENT: 1, EXCUSED: 1 },
+      attendanceRate: 0.5,
+      attendanceRosterCount: 3,
+      attendanceRecordedCount: 3,
+      homeworkScoreAverage: 7,
+      homeworkScoreCount: 2,
+    })
+    expect(summary.students[0]?.classBreakdown).toEqual(expect.arrayContaining([
+      expect.objectContaining({ classId: 'qa-class-1', completedSessionCount: 2, attendanceCounts: { PRESENT: 1, LATE: 0, ABSENT: 1, EXCUSED: 0 } }),
+      expect.objectContaining({ classId: 'qa-class-2', completedSessionCount: 1, attendanceCounts: { PRESENT: 0, LATE: 0, ABSENT: 0, EXCUSED: 1 } }),
+    ]))
+  })
+
   it('keeps legacy monthly tuition proration and calculates staff pay by completed assignments', () => {
     const summary = buildMonthlySummary('2026-10', [
       { id: 'qa-s1', class_id: 'qa-class', status: 'COMPLETED', scheduled_start_at: '2026-10-05T10:00:00+07:00', classes: { id: 'qa-class', code: 'QA-1', name: 'QA Toán' } },

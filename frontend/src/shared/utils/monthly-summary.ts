@@ -142,6 +142,30 @@ export interface MonthlySummaryClass {
   homeworkScoreCount: number
 }
 
+export interface MonthlySummaryPerformance {
+  completedSessionCount: number
+  attendanceCounts: Record<AttendanceStatus, number>
+  attendanceRate: number | null
+  attendanceRosterCount: number
+  attendanceRecordedCount: number
+  attendanceCoverageRate: number | null
+  homeworkScoreAverage: number | null
+  homeworkScoreCount: number
+}
+
+export interface MonthlySummaryStudentClass extends MonthlySummaryPerformance {
+  classId: string
+  classCode: string | null
+  className: string
+}
+
+export interface MonthlySummaryStudent extends MonthlySummaryPerformance {
+  id: string
+  code: string | null
+  name: string
+  classBreakdown: MonthlySummaryStudentClass[]
+}
+
 export interface MonthlySummary {
   monthKey: string
   sessionCounts: Record<SessionStatus, number>
@@ -155,6 +179,7 @@ export interface MonthlySummary {
   attendanceCoverageRate: number | null
   attendanceRate: number | null
   classes: MonthlySummaryClass[]
+  students: MonthlySummaryStudent[]
   classTuitionRates: Array<{ id: string; classId: string; sessionFee: number }>
   studentFees: MonthlySummaryStudentFee[]
   staffPays: MonthlySummaryStaffPay[]
@@ -170,6 +195,43 @@ export interface MonthlySummary {
 
 const SESSION_STATUSES: SessionStatus[] = ['SCHEDULED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED']
 const ATTENDANCE_STATUSES: AttendanceStatus[] = ['PRESENT', 'LATE', 'ABSENT', 'EXCUSED']
+
+type PerformanceAccumulator = {
+  completedSessionCount: number
+  attendanceCounts: Record<AttendanceStatus, number>
+  attendanceRosterCount: number
+  attendanceRecordedCount: number
+  homeworkTotal: number
+  homeworkScoreCount: number
+}
+
+function emptyPerformanceAccumulator(): PerformanceAccumulator {
+  return {
+    completedSessionCount: 0,
+    attendanceCounts: emptyCounts(ATTENDANCE_STATUSES),
+    attendanceRosterCount: 0,
+    attendanceRecordedCount: 0,
+    homeworkTotal: 0,
+    homeworkScoreCount: 0,
+  }
+}
+
+function toPerformanceSummary(value: PerformanceAccumulator): MonthlySummaryPerformance {
+  const attended = value.attendanceCounts.PRESENT + value.attendanceCounts.LATE
+  const denominator = attended + value.attendanceCounts.ABSENT
+  return {
+    completedSessionCount: value.completedSessionCount,
+    attendanceCounts: value.attendanceCounts,
+    attendanceRate: denominator ? attended / denominator : null,
+    attendanceRosterCount: value.attendanceRosterCount,
+    attendanceRecordedCount: value.attendanceRecordedCount,
+    attendanceCoverageRate: value.attendanceRosterCount
+      ? value.attendanceRecordedCount / value.attendanceRosterCount
+      : null,
+    homeworkScoreAverage: value.homeworkScoreCount ? value.homeworkTotal / value.homeworkScoreCount : null,
+    homeworkScoreCount: value.homeworkScoreCount,
+  }
+}
 
 function emptyCounts<T extends string>(values: readonly T[]): Record<T, number> {
   return Object.fromEntries(values.map((value) => [value, 0])) as Record<T, number>
@@ -262,6 +324,18 @@ export function buildMonthlySummary(
   const completedRosterKeys = new Set<string>()
   const classAttendance = new Map<string, Record<AttendanceStatus, number>>()
   const classHomework = new Map<string, { total: number; count: number }>()
+  const studentAggregates = new Map<string, {
+    id: string
+    code: string | null
+    name: string
+    overall: PerformanceAccumulator
+    classes: Map<string, { info: MonthlySummaryClassInfo; performance: PerformanceAccumulator }>
+  }>()
+  const studentInfoById = new Map<string, { id: string; student_code: string | null; full_name: string }>()
+  for (const membership of memberships) {
+    const student = one(membership.students)
+    if (student && !studentInfoById.has(membership.student_id)) studentInfoById.set(membership.student_id, student)
+  }
   let attendanceRosterCount = 0
   let attendanceRecordedCount = 0
 
@@ -290,20 +364,51 @@ export function buildMonthlySummary(
     const statuses = classAttendance.get(session.class_id) ?? emptyCounts(ATTENDANCE_STATUSES)
     classAttendance.set(session.class_id, statuses)
 
+    const classInfo = one(session.classes) ?? classMeta.get(session.class_id) ?? { id: session.class_id, code: null, name: 'Lớp chưa đặt tên' }
+    const rowStudent = one(row.students)
+    if (rowStudent) studentInfoById.set(row.student_id, rowStudent)
+    const studentInfo = studentInfoById.get(row.student_id)
+    const student = studentAggregates.get(row.student_id) ?? {
+      id: row.student_id,
+      code: studentInfo?.student_code ?? null,
+      name: studentInfo?.full_name ?? 'Học sinh',
+      overall: emptyPerformanceAccumulator(),
+      classes: new Map(),
+    }
+    const studentClass = student.classes.get(session.class_id) ?? {
+      info: classInfo,
+      performance: emptyPerformanceAccumulator(),
+    }
+    student.overall.completedSessionCount += 1
+    student.overall.attendanceRosterCount += 1
+    studentClass.performance.completedSessionCount += 1
+    studentClass.performance.attendanceRosterCount += 1
+
     const attendance = attendanceRows(row.student_attendances)[0]
-    if (!attendance) continue
-    attendanceRecordedCount += 1
-    if (attendance.status) {
+    if (attendance) {
+      attendanceRecordedCount += 1
+      student.overall.attendanceRecordedCount += 1
+      studentClass.performance.attendanceRecordedCount += 1
+    }
+    if (attendance?.status) {
       attendanceCounts[attendance.status] += 1
       statuses[attendance.status] += 1
+      student.overall.attendanceCounts[attendance.status] += 1
+      studentClass.performance.attendanceCounts[attendance.status] += 1
       if (attendance.status === 'PRESENT' || attendance.status === 'LATE') attendedStudentIds.add(row.student_id)
     }
-    if (attendance.homework_score !== null && attendance.homework_score !== undefined) {
+    if (attendance?.homework_score !== null && attendance?.homework_score !== undefined) {
       const current = classHomework.get(session.class_id) ?? { total: 0, count: 0 }
       current.total += Number(attendance.homework_score)
       current.count += 1
       classHomework.set(session.class_id, current)
+      student.overall.homeworkTotal += Number(attendance.homework_score)
+      student.overall.homeworkScoreCount += 1
+      studentClass.performance.homeworkTotal += Number(attendance.homework_score)
+      studentClass.performance.homeworkScoreCount += 1
     }
+    student.classes.set(session.class_id, studentClass)
+    studentAggregates.set(row.student_id, student)
   }
 
   const classes: MonthlySummaryClass[] = [...classMeta.values()]
@@ -322,6 +427,26 @@ export function buildMonthlySummary(
       }
     })
     .sort((left, right) => (left.code ?? left.name).localeCompare(right.code ?? right.name, 'vi'))
+
+  const students = [...studentAggregates.values()]
+    .map((student) => {
+      const classBreakdown = [...student.classes.entries()]
+        .map(([classId, value]) => ({
+          classId,
+          classCode: value.info.code,
+          className: value.info.name,
+          ...toPerformanceSummary(value.performance),
+        }))
+        .sort((left, right) => (left.classCode ?? left.className).localeCompare(right.classCode ?? right.className, 'vi'))
+      return {
+        id: student.id,
+        code: student.code,
+        name: student.name,
+        ...toPerformanceSummary(student.overall),
+        classBreakdown,
+      }
+    })
+    .sort((left, right) => left.name.localeCompare(right.name, 'vi'))
 
   const monthStart = `${monthKey}-01`
   const monthEnd = inclusiveMonthEnd(monthKey)
@@ -455,6 +580,7 @@ export function buildMonthlySummary(
     attendanceCoverageRate: attendanceRosterCount ? attendanceRecordedCount / attendanceRosterCount : null,
     attendanceRate: rateDenominator ? rateNumerator / rateDenominator : null,
     classes,
+    students,
     classTuitionRates: summaryClassTuitionRates,
     studentFees,
     staffPays,

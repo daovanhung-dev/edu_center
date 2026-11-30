@@ -48,7 +48,7 @@ vi.mock('./supabase', () => ({
 
 vi.mock('./edge-functions', () => ({ invokeFunction: mockState.invokeFunction }))
 
-import { getClassActiveRosterSize, getClassRosterForExport, getMonthlySummary, getMyAttendance, getMySessions, getMyTimesheets, getParentFeedbackDetail, getParentFeedbackList, getSessionAttendanceSummaries, getSessionStudents, getStudentCurrentClasses, getStudentHistory, getStudentIntakeDuplicateIdentities, getStudentsCurrentClassSummaries, getTimesheets } from './data-queries'
+import { getClassActiveRosterSize, getClassRosterForExport, getMonthlyFinanceSummary, getMonthlyLearningSummary, getMonthlySummary, getMyAttendance, getMySessions, getMyTimesheets, getParentFeedbackDetail, getParentFeedbackList, getSessionAttendanceSummaries, getSessionStudents, getStudentCurrentClasses, getStudentHistory, getStudentIntakeDuplicateIdentities, getStudentsCurrentClassSummaries, getTimesheets } from './data-queries'
 
 const assignedStaffRelation = 'staff!session_staff_staff_id_fkey('
 
@@ -177,6 +177,42 @@ describe('monthly summary query', () => {
     expect(mockState.selections.some((item) => item.table === 'monthly_finance_staff_rates')).toBe(true)
     expect(mockState.selections.some((item) => item.table === 'monthly_finance_entries')).toBe(true)
     expect(mockState.rpcCalls).toEqual([])
+  })
+
+  it('loads learning charts without requesting financial tables or staff assignments', async () => {
+    mockState.responses.sessions = [{
+      id: 'qa-session-learning', class_id: 'qa-class-1', status: 'COMPLETED', scheduled_start_at: '2026-02-03T10:00:00+07:00',
+      classes: { id: 'qa-class-1', code: 'QA-1', name: 'QA Toán' },
+    }]
+    mockState.responses.session_students = [{
+      session_id: 'qa-session-learning', student_id: 'qa-student-1',
+      students: { id: 'qa-student-1', student_code: 'QA-S1', full_name: 'QA An' },
+      student_attendances: [{ status: 'PRESENT', homework_score: 8 }],
+    }]
+
+    const summary = await getMonthlyLearningSummary('2026-02')
+
+    expect(summary.students[0]).toMatchObject({
+      id: 'qa-student-1', name: 'QA An', completedSessionCount: 1, attendanceRate: 1,
+      homeworkScoreAverage: 8, homeworkScoreCount: 1,
+    })
+    expect(mockState.selections.some(({ table }) => table.startsWith('monthly_finance_'))).toBe(false)
+    expect(mockState.selections.some(({ table }) => table === 'session_staff')).toBe(false)
+  })
+
+  it('loads finance summaries without fetching completed-session attendance roster', async () => {
+    mockState.responses.sessions = [{
+      id: 'qa-session-finance', class_id: 'qa-class-1', status: 'COMPLETED', scheduled_start_at: '2026-02-03T10:00:00+07:00',
+      classes: { id: 'qa-class-1', code: 'QA-1', name: 'QA Toán' },
+    }]
+    mockState.responses.session_staff = [{
+      session_id: 'qa-session-finance', staff_id: 'qa-teacher-1', staff: { id: 'qa-teacher-1', staff_code: 'QA-T1', full_name: 'QA Teacher' },
+    }]
+
+    const summary = await getMonthlyFinanceSummary('2026-02')
+
+    expect(summary.staffPays[0]).toMatchObject({ staffName: 'QA Teacher', sessionCount: 1 })
+    expect(mockState.selections.some(({ table }) => table === 'session_students')).toBe(false)
   })
 
   it('loads class tuition rates and student discounts from the November 2026 model', async () => {

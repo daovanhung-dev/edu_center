@@ -101,6 +101,7 @@
 | frontend/src/modules/admin/components/StudentQuickEnrollmentModal.vue | Frontend / Admin | Vue SFC | Component luồng Admin: Student Quick Enrollment Modal. |
 | frontend/src/modules/admin/components/TeacherPicker.test.ts | Frontend / Admin | TypeScript | Test hồi quy cho Teacher Picker trong cùng thư mục; xem file source cạnh bên để biết phạm vi chính xác. |
 | frontend/src/modules/admin/components/TeacherPicker.vue | Frontend / Admin | Vue SFC | Chọn hoặc chỉnh danh sách teacher được giao cho lịch/buổi. |
+| frontend/src/modules/admin/monthly-summary-routes.ts | Frontend / Admin | TypeScript | Logic nghiệp vụ Admin: monthly summary routes. |
 | frontend/src/modules/admin/pages/AdminMonthlySummaryPage.test.ts | Frontend / Admin | TypeScript | Test hồi quy cho Admin Monthly Summary Page trong cùng thư mục; xem file source cạnh bên để biết phạm vi chính xác. |
 | frontend/src/modules/admin/pages/AdminMonthlySummaryPage.vue | Frontend / Admin | Vue SFC | Màn hình Admin: Admin Monthly Summary Page. |
 | frontend/src/modules/admin/pages/AdminSessionsPage.test.ts | Frontend / Admin | TypeScript | Test hồi quy cho Admin Sessions Page trong cùng thư mục; xem file source cạnh bên để biết phạm vi chính xác. |
@@ -386,4 +387,4 @@
 | supabase/tests/student_future_session_roster_sync.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra student future session roster sync bằng fixture database cô lập. |
 | supabase/tests/timesheet_workflow.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra timesheet workflow bằng fixture database cô lập. |
 
-Tổng: 379 đường dẫn có trong inventory.
+Tổng: 380 đường dẫn có trong inventory.

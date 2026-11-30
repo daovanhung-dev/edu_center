@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import type { Session } from '@supabase/supabase-js'
 import router from './index'
 import { useAuthStore } from '@/stores/auth.store'
+import { monthlySummaryPaths, monthlySummaryScreens } from '@/modules/admin/monthly-summary-routes'
 
 const mocks = vi.hoisted(() => {
   const profileRows: unknown[] = []
@@ -67,7 +68,7 @@ describe('authentication route guard', () => {
     expect(router.currentRoute.value.path).toBe('/staff/timesheets')
     await router.push('/admin/classes?case=teacher')
     expect(router.currentRoute.value.path).toBe('/staff/sessions')
-    await router.push('/admin/monthly-summary?case=teacher')
+    await router.push(`${monthlySummaryPaths.students}?case=teacher`)
     expect(router.currentRoute.value.path).toBe('/staff/sessions')
   })
 
@@ -94,7 +95,7 @@ describe('authentication route guard', () => {
     expect(router.currentRoute.value.path).toBe('/student/schedule')
     await router.push('/admin/classes?case=student')
     expect(router.currentRoute.value.path).toBe('/student/schedule')
-    await router.push('/admin/monthly-summary?case=student')
+    await router.push(`${monthlySummaryPaths.tuition}?case=student`)
     expect(router.currentRoute.value.path).toBe('/student/schedule')
   })
 
@@ -145,7 +146,10 @@ describe('authentication route guard', () => {
 
   it('registers continuous class and student profile routes, not retired modules', () => {
     expect(router.resolve('/admin/classes/class-1').matched.some((record) => record.path === '/admin/classes/:classId')).toBe(true)
-    expect(router.resolve('/admin/monthly-summary').matched.some((record) => record.path === '/admin/monthly-summary')).toBe(true)
+    expect(router.resolve(monthlySummaryPaths.root).matched.some((record) => record.path === monthlySummaryPaths.root)).toBe(true)
+    for (const screen of monthlySummaryScreens) {
+      expect(router.resolve(screen.path).matched.some((record) => record.path === screen.path)).toBe(true)
+    }
     expect(router.resolve('/admin/students/student-1').matched.some((record) => record.path === '/admin/students/:studentId')).toBe(true)
     expect(router.resolve('/admin/timesheets').matched.some((record) => record.path === '/admin/timesheets')).toBe(true)
     expect(router.resolve('/admin/parent-feedback').matched.some((record) => record.path === '/admin/parent-feedback')).toBe(true)
@@ -154,5 +158,13 @@ describe('authentication route guard', () => {
     expect(router.resolve('/student/review').matched.some((record) => record.path === '/student/review')).toBe(true)
     expect(router.resolve('/student/ai').matched.some((record) => record.path === '/student/ai')).toBe(true)
     expect(router.resolve('/admin/class-months').matched.some((record) => record.path === '/admin/class-months')).toBe(false)
+  })
+
+  it('redirects legacy monthly-summary links to class learning and preserves the selected month', async () => {
+    mocks.profileRows.push(profile('ADMIN'))
+    await router.push(`${monthlySummaryPaths.root}?month=2026-11`)
+
+    expect(router.currentRoute.value.path).toBe(monthlySummaryPaths.classes)
+    expect(router.currentRoute.value.query.month).toBe('2026-11')
   })
 })

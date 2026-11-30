@@ -4,6 +4,7 @@ import { defineComponent, h, nextTick, onMounted } from 'vue'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { describe, expect, it, vi } from 'vitest'
 import { useAuthStore } from '@/stores/auth.store'
+import { monthlySummaryPaths, monthlySummaryScreens } from '@/modules/admin/monthly-summary-routes'
 import AppLayout from './AppLayout.vue'
 
 const root = defineComponent({ render: () => h(RouterView) })
@@ -12,7 +13,11 @@ const adminPaths = [
   ['/admin/staff', 'staff'],
   ['/admin/classes', 'classes'],
   ['/admin/sessions', 'sessions'],
-  ['/admin/monthly-summary', 'monthly-summary'],
+  [monthlySummaryPaths.classes, 'monthly-learning-classes'],
+  [monthlySummaryPaths.students, 'monthly-learning-students'],
+  [monthlySummaryPaths.tuition, 'monthly-finance-tuition'],
+  [monthlySummaryPaths.staffPay, 'monthly-finance-staff-pay'],
+  [monthlySummaryPaths.cashFlow, 'monthly-finance-cash-flow'],
   ['/admin/timesheets', 'timesheets'],
 ] as const
 
@@ -51,7 +56,11 @@ describe('AppLayout route view lifecycle', () => {
       staff: vi.fn(),
       classes: vi.fn(),
       sessions: vi.fn(),
-      'monthly-summary': vi.fn(),
+      'monthly-learning-classes': vi.fn(),
+      'monthly-learning-students': vi.fn(),
+      'monthly-finance-tuition': vi.fn(),
+      'monthly-finance-staff-pay': vi.fn(),
+      'monthly-finance-cash-flow': vi.fn(),
       timesheets: vi.fn(),
     }
     const router = createRouter({
@@ -74,9 +83,7 @@ describe('AppLayout route view lifecycle', () => {
     expect(wrapper.find('[data-testid="students"]').exists()).toBe(true)
 
     for (const [path, name] of adminPaths.slice(1)) {
-      const link = wrapper.find(`.app-sidebar a[href="${path}"]`)
-      expect(link.exists()).toBe(true)
-      await link.trigger('click')
+      await router.push(path)
       await flushPromises()
       await nextTick()
       await finishRouteTransition(wrapper)
@@ -172,9 +179,13 @@ describe('AppLayout route view lifecycle', () => {
     const wrapper = mount(root, { global: { plugins: [pinia, router] } })
     await flushPromises()
 
-    expect(wrapper.find('.app-sidebar .app-nav__group-trigger').text()).toContain('Thêm')
-    expect(wrapper.find('.app-sidebar .app-nav__sublink').text()).toContain('Phản hồi từ phụ huynh')
-    expect(wrapper.find('.app-sidebar .app-nav__sublink').classes()).toContain('router-link-active')
+    const groupLabels = wrapper.findAll('.app-sidebar .app-nav__group-trigger').map((trigger) => trigger.text())
+    expect(groupLabels).toContain('Tổng kết tháng')
+    expect(groupLabels).toContain('Thêm')
+    expect(wrapper.find(`.app-sidebar a[href="${monthlySummaryPaths.classes}"]`).exists()).toBe(true)
+    expect(wrapper.find(`.app-sidebar a[href="${monthlySummaryPaths.cashFlow}"]`).exists()).toBe(true)
+    expect(wrapper.find('.app-sidebar a[href="/admin/parent-feedback"]').text()).toContain('Phản hồi từ phụ huynh')
+    expect(monthlySummaryScreens).toHaveLength(5)
 
     wrapper.unmount()
   })

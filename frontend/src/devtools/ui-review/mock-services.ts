@@ -355,6 +355,8 @@ export async function getMonthlySummary(monthKey: string) {
   ]
   return buildMonthlySummary(monthKey, monthSessions, rosterRows, monthMemberships, assignments, studentRates, staffRates, priorEntries, priorEntries, classTuitionRates, studentTuitionDiscounts)
 }
+export async function getMonthlyLearningSummary(monthKey: string) { return getMonthlySummary(monthKey) }
+export async function getMonthlyFinanceSummary(monthKey: string) { return getMonthlySummary(monthKey) }
 
 export async function copyPreviousMonthlyFinanceRates(month_key: string) {
   await query(true)

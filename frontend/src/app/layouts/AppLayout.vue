@@ -3,11 +3,15 @@ import { computed } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth.store'
 import AppIcon from '@/app/components/AppIcon.vue'
+import { monthlySummaryPaths, monthlySummaryScreens } from '@/modules/admin/monthly-summary-routes'
 import logoUrl from '../../../../assets/logo.jpg'
 
 const auth = useAuthStore()
 const router = useRouter()
 const route = useRoute()
+const learningScreens = monthlySummaryScreens.filter((screen) => screen.group === 'Học tập')
+const financeScreens = monthlySummaryScreens.filter((screen) => screen.group === 'Tài chính')
+const isMonthlySummaryRoute = computed(() => route.path.startsWith(`${monthlySummaryPaths.root}/`))
 const roleLabel = computed(() => auth.isAdmin ? 'Quản trị viên' : auth.isTeacher ? 'Giáo viên' : 'Học sinh')
 const links = computed(() => {
   if (auth.isLearner) return [
@@ -32,6 +36,8 @@ const links = computed(() => {
 })
 const pageTitle = computed(() => {
   const path = route.path
+  const monthlyScreen = monthlySummaryScreens.find((screen) => screen.path === path)
+  if (monthlyScreen) return monthlyScreen.label
   if (/\/admin\/students\/[^/]+/.test(path)) return 'Hồ sơ học sinh'
   if (/\/admin\/classes\/[^/]+/.test(path)) return 'Chi tiết lớp'
   if (path === '/admin/parent-feedback') return 'Phản hồi từ phụ huynh'
@@ -40,6 +46,23 @@ const pageTitle = computed(() => {
   if (path === '/student/ai') return 'Hỏi AI'
   return links.value.find((link) => path.startsWith(link.to))?.label || roleLabel.value
 })
+
+function destination(link: { to: string }) {
+  if (link.to !== monthlySummaryPaths.root) return link.to
+  const month = route.query.month
+  return {
+    path: monthlySummaryPaths.classes,
+    query: typeof month === 'string' ? { month } : {},
+  }
+}
+
+function monthlyScreenDestination(path: string) {
+  const month = route.query.month
+  return {
+    path,
+    query: typeof month === 'string' ? { month } : {},
+  }
+}
 
 async function signOut() {
   await auth.signOut()
@@ -56,9 +79,31 @@ async function signOut() {
         <span><span class="app-brand__name">Hùng Cường</span><span class="app-brand__sub">Trung tâm giáo dục</span></span>
       </RouterLink>
       <nav class="app-nav" aria-label="Chức năng">
-        <RouterLink v-for="link in links" :key="link.to" :to="link.to" class="app-nav__link">
-          <AppIcon :name="link.icon" :size="20" /><span>{{ link.label }}</span>
-        </RouterLink>
+        <template v-for="link in links" :key="link.to">
+          <details
+            v-if="auth.isAdmin && link.to === monthlySummaryPaths.root"
+            class="app-nav__group"
+            :class="{ 'app-nav__group--active': isMonthlySummaryRoute }"
+            :open="isMonthlySummaryRoute"
+          >
+            <summary class="app-nav__link app-nav__group-trigger">
+              <AppIcon :name="link.icon" :size="20" /><span>{{ link.label }}</span><AppIcon class="app-nav__chevron" name="chevron" :size="16" />
+            </summary>
+            <div class="app-nav__group-items app-nav__summary-items">
+              <span class="app-nav__group-heading">Học tập</span>
+              <RouterLink v-for="screen in learningScreens" :key="screen.path" :to="monthlyScreenDestination(screen.path)" class="app-nav__link app-nav__sublink">
+                <AppIcon :name="screen.icon" :size="18" /><span>{{ screen.label }}</span>
+              </RouterLink>
+              <span class="app-nav__group-heading">Tài chính</span>
+              <RouterLink v-for="screen in financeScreens" :key="screen.path" :to="monthlyScreenDestination(screen.path)" class="app-nav__link app-nav__sublink">
+                <AppIcon :name="screen.icon" :size="18" /><span>{{ screen.label }}</span>
+              </RouterLink>
+            </div>
+          </details>
+          <RouterLink v-else :to="destination(link)" class="app-nav__link">
+            <AppIcon :name="link.icon" :size="20" /><span>{{ link.label }}</span>
+          </RouterLink>
+        </template>
         <details v-if="auth.isAdmin" class="app-nav__group" :class="{ 'app-nav__group--active': route.path === '/admin/parent-feedback' }" :open="route.path === '/admin/parent-feedback'">
           <summary class="app-nav__link app-nav__group-trigger"><AppIcon name="more" :size="20" /><span>Thêm</span><AppIcon class="app-nav__chevron" name="chevron" :size="16" /></summary>
           <div class="app-nav__group-items">
@@ -78,7 +123,7 @@ async function signOut() {
     <aside class="app-rail" aria-label="Điều hướng chính">
       <RouterLink class="app-rail__brand" :to="links[0]?.to || '/'" aria-label="Hùng Cường Education — trang chính"><img :src="logoUrl" alt="" /></RouterLink>
       <nav class="app-nav" aria-label="Chức năng">
-        <RouterLink v-for="link in links" :key="link.to" :to="link.to" class="app-nav__link" :aria-label="link.label" :title="link.label">
+        <RouterLink v-for="link in links" :key="link.to" :to="destination(link)" class="app-nav__link" :aria-label="link.label" :title="link.label">
           <AppIcon :name="link.icon" :size="20" /><span>{{ link.label }}</span>
         </RouterLink>
         <RouterLink v-if="auth.isAdmin" to="/admin/parent-feedback" class="app-nav__link" aria-label="Thêm: Phản hồi từ phụ huynh" title="Phản hồi từ phụ huynh">
@@ -115,7 +160,7 @@ async function signOut() {
     </section>
 
     <nav class="app-mobile-nav" aria-label="Điều hướng chính">
-      <RouterLink v-for="link in links" :key="link.to" :to="link.to" class="app-nav__link">
+      <RouterLink v-for="link in links" :key="link.to" :to="destination(link)" class="app-nav__link">
         <AppIcon :name="link.icon" :size="20" /><span>{{ link.label }}</span>
       </RouterLink>
       <RouterLink v-if="auth.isAdmin" to="/admin/parent-feedback" class="app-nav__link" aria-label="Thêm: Phản hồi từ phụ huynh" title="Phản hồi từ phụ huynh">

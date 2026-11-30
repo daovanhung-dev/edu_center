@@ -58,7 +58,7 @@ Manifest là nguồn phiên bản dependency chính xác. Môi trường dự á
 
 ### Route theo vai trò
 
-- Admin: `/admin/students`, `/admin/staff`, `/admin/classes`, `/admin/sessions`, `/admin/monthly-summary`, `/admin/timesheets`, `/admin/parent-feedback` (nằm trong **Thêm**).
+- Admin: `/admin/students`, `/admin/staff`, `/admin/classes`, `/admin/sessions`, `/admin/monthly-summary/learning/classes`, `/admin/monthly-summary/learning/students`, `/admin/monthly-summary/finance/tuition`, `/admin/monthly-summary/finance/staff-pay`, `/admin/monthly-summary/finance/cash-flow`, `/admin/timesheets`, `/admin/parent-feedback` (nằm trong **Thêm**). `/admin/monthly-summary` chuyển hướng đến màn Theo lớp.
 - Giáo viên: `/staff/sessions`, `/staff/timesheets`, `/staff/profile`.
 - Học sinh: `/student/schedule`, `/student/attendance`, `/student/review`, `/student/ai`.
 - Auth/public: `/login`, `/auth/change-password`, `/parent-feedback` (không yêu cầu đăng nhập).
