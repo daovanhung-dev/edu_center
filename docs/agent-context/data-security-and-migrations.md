@@ -14,7 +14,7 @@
 - `month_week_schedule_templates` và `month_week_schedule_occurrences` giữ workbook tuần theo tháng cùng liên kết đến các buổi được khớp/tạo; luồng RPC `CLASS_MANAGE` trong lịch sử/source hiện có là legacy, không thay lịch lặp `class_schedules` và không được mở rộng.
 - `student_attendances` lưu trạng thái điểm danh, phút đi muộn, lý do, thang đánh giá riêng, feedback và nhận xét. `session_students.assessment_snapshot` cùng `sessions.import_metadata` giữ nguồn/import lịch sử.
 - `timesheets` hiện là yêu cầu chấm công theo buổi. Audit lưu vết một số thay đổi hồ sơ, membership, lịch, buổi, học tập và giao dịch tổng kết tháng.
-- ClassMonth, fee, payroll, accounting, notification và permission-group tables cũ có thể còn trong database vì lịch sử/compatibility; migration 0039 khóa quyền app với luồng tháng/tài chính cũ. Tổng kết tháng dùng riêng `monthly_finance_student_rates`, `monthly_finance_staff_rates`, `monthly_finance_entries` do migration 0069 thêm; RLS chỉ cấp quyền đọc cho Admin/ROOT_ADMIN, mọi ghi tài chính đi qua `admin-monthly-finance`.
+- ClassMonth, fee, payroll, accounting, notification và permission-group tables cũ có thể còn trong database vì lịch sử/compatibility; migration 0039 khóa quyền app với luồng tháng/tài chính cũ. Tổng kết tháng dùng riêng các bảng `monthly_finance_*`; mức học phí tháng theo học sinh được giữ cho kỳ trước 11/2026, từ 11/2026 giá/buổi cấu hình theo lớp và phần trăm giảm theo học sinh. RLS chỉ cấp quyền đọc cho người có `ACADEMIC_VIEW`, mọi ghi tài chính đi qua `admin-monthly-finance`.
 
 ## Nguồn quyền và ranh giới bảo mật
 
@@ -36,7 +36,7 @@ Import assessment có thể giữ hàng nguồn kể cả khi chưa có attendan
 
 ## Lịch sử migration trong repo
 
-Migration phải được đọc theo thứ tự và kiểm tra migration sau có `CREATE OR REPLACE`, revoke/grant hoặc thay đổi cùng object. Các RPC trong phần này là lịch sử schema/implementation legacy; không tạo hoặc gọi chúng cho thay đổi mới. Hiện repo có `0001–0070`:
+Migration phải được đọc theo thứ tự và kiểm tra migration sau có `CREATE OR REPLACE`, revoke/grant hoặc thay đổi cùng object. Các RPC trong phần này là lịch sử schema/implementation legacy; không tạo hoặc gọi chúng cho thay đổi mới. Hiện repo có `0001–0071`:
 
 - `0001–0006`: extension, enum, Auth/profile, RBAC, hồ sơ student/staff và danh mục học thuật/lớp.
 - `0007–0019`: mô hình ClassMonth/session/attendance/timesheet và các bảng tài chính/notification/audit/function/RLS/index/seed của giai đoạn đầu. Phần tháng và tài chính hiện là lịch sử hoặc bị khóa khỏi app.
@@ -65,6 +65,7 @@ Migration phải được đọc theo thứ tự và kiểm tra migration sau c�
 - `0068`: tạo bảng `parent_feedback` cho form public không cần JWT; chỉ ADMIN/ROOT_ADMIN có profile ACTIVE đọc qua RLS, không cấp ghi Data API. `parent-feedback-submit` ghi bằng transaction PostgreSQL trực tiếp. Bảng private chỉ giữ HMAC địa chỉ nguồn phục vụ giới hạn gửi 5 lần/10 phút; Cron xóa digest sau 24 giờ.
 - `0069`: thêm mức học phí theo học sinh/lớp/tháng, lương buổi theo nhân sự/lớp/tháng và sổ giao dịch riêng cho Tổng kết tháng; Admin/ROOT_ADMIN đọc qua RLS, Edge Function `admin-monthly-finance` ghi mức, thanh toán từng phần và khoản thủ công cùng audit bằng transaction PostgreSQL trực tiếp.
 - `0070`: giữ khóa roster sau khi chốt điểm danh, nhưng cho phép transaction Edge Function có quyền sửa `session_staff` của đúng session; mọi ghi khác vẫn bị chặn. Migration không đổi attendance hoặc roster.
+- `0071`: thêm giá học phí/buổi theo lớp/tháng và giảm giá theo học sinh/lớp/tháng từ 11/2026; thêm liên kết khoản thu tới giá lớp, giữ nguyên dữ liệu và liên kết học phí legacy. Bảng mới bật RLS chỉ đọc qua `ACADEMIC_VIEW`; ghi và audit đi qua Edge Function `admin-monthly-finance`.
 
 Không sửa, xóa hoặc đổi số migration đã có thể chạy ở môi trường khác. Thay đổi schema bằng migration tiếp theo. Migration production cần nằm trong phạm vi công việc và phải kiểm tra target/backup/migration history trực tiếp; local test không cần áp vào production.
 

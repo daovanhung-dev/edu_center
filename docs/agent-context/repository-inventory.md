@@ -219,6 +219,8 @@
 | supabase/functions/admin-month-week-template-addition/planner_sql.ts | Supabase / Edge Functions | TypeScript | File TypeScript thuộc Supabase / Edge Functions: planner sql. |
 | supabase/functions/admin-month-week-template-addition/store.ts | Supabase / Edge Functions | TypeScript | File TypeScript thuộc Supabase / Edge Functions: store. |
 | supabase/functions/admin-month-week-template-addition/types.ts | Supabase / Edge Functions | TypeScript | File TypeScript thuộc Supabase / Edge Functions: types. |
+| supabase/functions/admin-monthly-finance/copy-policy.test.ts | Supabase / Edge Functions | TypeScript | Test hồi quy cho copy policy. |
+| supabase/functions/admin-monthly-finance/copy-policy.ts | Supabase / Edge Functions | TypeScript | File TypeScript thuộc Supabase / Edge Functions: copy policy. |
 | supabase/functions/admin-monthly-finance/deno.json | Supabase / Edge Functions | JSON/config | Cấu hình deno. |
 | supabase/functions/admin-monthly-finance/deno.lock | Supabase / Edge Functions | Deno lockfile | File Deno lockfile thuộc Supabase / Edge Functions: deno. |
 | supabase/functions/admin-monthly-finance/handler.test.ts | Supabase / Edge Functions | TypeScript | Kiểm thử handler của route admin-monthly-finance với phụ thuộc giả lập. |
@@ -362,6 +364,7 @@
 | supabase/migrations/0068_parent_feedback.sql | Supabase / migrations | SQL | Migration schema; đọc toàn bộ thay đổi và migration sau này có thể thay thế object. |
 | supabase/migrations/0069_monthly_finance_summary.sql | Supabase / migrations | SQL | Migration schema; đọc toàn bộ thay đổi và migration sau này có thể thay thế object. |
 | supabase/migrations/0070_admin_session_teacher_corrections.sql | Supabase / migrations | SQL | Migration schema; đọc toàn bộ thay đổi và migration sau này có thể thay thế object. |
+| supabase/migrations/0071_monthly_class_tuition_rates.sql | Supabase / migrations | SQL | Migration schema; đọc toàn bộ thay đổi và migration sau này có thể thay thế object. |
 | supabase/seed.sql | Supabase / cấu hình và seed | SQL | Seed cho database local; không dùng làm căn cứ dữ liệu production. |
 | supabase/tests/admin_monthly_session_planning.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra admin monthly session planning bằng fixture database cô lập. |
 | supabase/tests/admin_session_attendance_timesheets.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra admin session attendance timesheets bằng fixture database cô lập. |
@@ -373,6 +376,7 @@
 | supabase/tests/month_week_schedule_excel_import.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra month week schedule excel import bằng fixture database cô lập. |
 | supabase/tests/month_week_template_addition.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra month week template addition bằng fixture database cô lập. |
 | supabase/tests/month_week_template_replacement.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra month week template replacement bằng fixture database cô lập. |
+| supabase/tests/monthly_class_tuition.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra monthly class tuition bằng fixture database cô lập. |
 | supabase/tests/parallel_session_rooms.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra parallel session rooms bằng fixture database cô lập. |
 | supabase/tests/parent_feedback_security.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra parent feedback security bằng fixture database cô lập. |
 | supabase/tests/room_rentals.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra room rentals bằng fixture database cô lập. |
@@ -382,4 +386,4 @@
 | supabase/tests/student_future_session_roster_sync.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra student future session roster sync bằng fixture database cô lập. |
 | supabase/tests/timesheet_workflow.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra timesheet workflow bằng fixture database cô lập. |
 
-Tổng: 375 đường dẫn có trong inventory.
+Tổng: 379 đường dẫn có trong inventory.

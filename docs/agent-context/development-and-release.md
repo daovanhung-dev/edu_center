@@ -50,6 +50,7 @@ Trước lệnh CLI tác động remote, xác minh project đang link đúng ref
 - `.github/workflows/quality-check.yml`: Node 22, `npm ci`, typecheck, test, build và quét một số mẫu secret.
 - `.github/workflows/deploy-pages.yml`: kiểm tra public config, build frontend và deploy artifact `frontend/dist` lên GitHub Pages.
 - `.github/workflows/deploy-supabase.yml`: chỉ `workflow_dispatch`; link project, `db push`, deploy functions và xóa endpoint legacy được liệt kê trong workflow. Trước khi sửa bước xóa, xác minh chính xác endpoint đang dùng.
+- Khi một frontend release cần schema mới, chạy migration/Edge Function workflow từ branch chứa migration trước; chỉ phát hành frontend lên `main` sau khi schema và function đã được xác minh. Pages tự deploy khi `main` được cập nhật.
 - Người dùng đã ủy quyền agent thao tác và thực thi lệnh trên production trong phạm vi công việc của dự án; không cần xin phép lại chỉ vì thao tác chạy trên production. Trước khi thao tác, xác minh project đích, migration, backup/recovery và workflow trực tiếp. Workflow tồn tại tự nó không xác định phạm vi cần làm.
 
 ## Vòng đời Edge Function

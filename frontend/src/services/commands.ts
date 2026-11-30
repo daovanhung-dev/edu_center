@@ -198,7 +198,12 @@ export type MonthlyFinancePaymentMethod = 'CASH' | 'BANK_TRANSFER' | 'OTHER'
 export type MonthlyFinanceDirection = 'INCOME' | 'EXPENSE'
 
 export function copyPreviousMonthlyFinanceRates(month_key: string) {
-  return invokeFunction<{ operation: 'copy_previous_month'; month_key: string }, { copied_student_rates: number; copied_staff_rates: number }>(
+  return invokeFunction<{ operation: 'copy_previous_month'; month_key: string }, {
+    copied_student_rates: number
+    copied_class_tuition_rates: number
+    copied_student_discounts: number
+    copied_staff_rates: number
+  }>(
     'admin-monthly-finance', { operation: 'copy_previous_month', month_key },
   )
 }
@@ -209,15 +214,35 @@ export function saveMonthlyStudentRate(input: { month_key: string; class_id: str
   )
 }
 
+export function saveMonthlyClassTuitionRate(input: { month_key: string; class_id: string; session_fee: number }) {
+  return invokeFunction<typeof input & { operation: 'save_class_tuition_rate' }, { saved: true }>(
+    'admin-monthly-finance', { operation: 'save_class_tuition_rate', ...input },
+  )
+}
+
+export function saveMonthlyStudentTuitionDiscount(input: {
+  month_key: string
+  class_id: string
+  student_id: string
+  discount_percent: number
+}) {
+  return invokeFunction<typeof input & { operation: 'save_student_tuition_discount' }, { saved: true }>(
+    'admin-monthly-finance', { operation: 'save_student_tuition_discount', ...input },
+  )
+}
+
 export function saveMonthlyStaffRate(input: { month_key: string; class_id: string; staff_id: string; session_fee: number }) {
   return invokeFunction<typeof input & { operation: 'save_staff_rate' }, { saved: true }>(
     'admin-monthly-finance', { operation: 'save_staff_rate', ...input },
   )
 }
 
-export function recordMonthlyFinancePayment(input: {
-  target_type: 'TUITION' | 'STAFF'
-  target_id: string
+type MonthlyFinancePaymentTarget =
+  | { target_type: 'TUITION'; tuition_model: 'MONTHLY'; target_id: string }
+  | { target_type: 'TUITION'; tuition_model: 'CLASS_SESSION'; target_id: string; student_id: string }
+  | { target_type: 'STAFF'; target_id: string }
+
+export function recordMonthlyFinancePayment(input: MonthlyFinancePaymentTarget & {
   amount: number
   transaction_date: string
   payment_method: MonthlyFinancePaymentMethod

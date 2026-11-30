@@ -178,6 +178,38 @@ describe('monthly summary query', () => {
     expect(mockState.selections.some((item) => item.table === 'monthly_finance_entries')).toBe(true)
     expect(mockState.rpcCalls).toEqual([])
   })
+
+  it('loads class tuition rates and student discounts from the November 2026 model', async () => {
+    mockState.responses.sessions = [{
+      id: 'qa-class-session', class_id: 'qa-class-1', status: 'SCHEDULED',
+      scheduled_start_at: '2026-11-05T10:00:00+07:00',
+      classes: { id: 'qa-class-1', code: 'QA-1', name: 'QA Toán' },
+    }]
+    mockState.responses.class_memberships = [{
+      class_id: 'qa-class-1', student_id: 'qa-student-1', start_date: '2026-11-01', end_date: null, status: 'ACTIVE',
+      students: { id: 'qa-student-1', student_code: 'QA-S-1', full_name: 'QA An' },
+      classes: { id: 'qa-class-1', code: 'QA-1', name: 'QA Toán' },
+    }]
+    mockState.responses.monthly_finance_student_rates = [
+      { id: 'qa-legacy-rate', class_id: 'qa-class-1', student_id: 'qa-student-1', monthly_fee: 900000 },
+    ]
+    mockState.responses.monthly_finance_tuition_class_rates = [
+      { id: 'qa-class-rate', class_id: 'qa-class-1', session_fee: 101 },
+    ]
+    mockState.responses.monthly_finance_tuition_student_discounts = [
+      { class_id: 'qa-class-1', student_id: 'qa-student-1', discount_percent: 0 },
+    ]
+
+    const summary = await getMonthlySummary('2026-11')
+
+    expect(summary.studentFees[0]).toMatchObject({
+      billingModel: 'CLASS_SESSION', sessionFee: 101, discountPercent: 0, eligibleSessionCount: 1, amountDue: 101,
+    })
+    expect(mockState.selections.some((item) => item.table === 'monthly_finance_tuition_class_rates')).toBe(true)
+    expect(mockState.selections.some((item) => item.table === 'monthly_finance_tuition_student_discounts')).toBe(true)
+    expect(summary.studentFees[0]?.amountDue).not.toBe(900000)
+    expect(mockState.rpcCalls).toEqual([])
+  })
 })
 
 describe('session attendance PostgREST relation', () => {

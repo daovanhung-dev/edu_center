@@ -8,7 +8,9 @@ import {
   copyPreviousMonthlyFinanceRates,
   createMonthlyFinanceEntry,
   recordMonthlyFinancePayment,
+  saveMonthlyClassTuitionRate,
   saveMonthlyStaffRate,
+  saveMonthlyStudentTuitionDiscount,
   saveMonthlyStudentRate,
   updateMonthlyFinanceEntry,
   type MonthlyFinanceDirection,
@@ -52,6 +54,9 @@ const actionBusy = ref(false)
 const paymentDate = ref(getBusinessDateKey(new Date()))
 const paymentMethod = ref<MonthlyFinancePaymentMethod>('CASH')
 const studentRateDrafts = reactive<Record<string, string>>({})
+const classTuitionRateDrafts = reactive<Record<string, string | number>>({})
+const selectedStudentDiscountDrafts = reactive<Record<string, string | number>>({})
+const selectedDiscountStudentByClass = reactive<Record<string, string>>({})
 const staffRateDrafts = reactive<Record<string, string>>({})
 const paymentDrafts = reactive<Record<string, string>>({})
 const entryForm = reactive({
@@ -73,6 +78,7 @@ function defaultDateForMonth(monthKey: string) {
 }
 
 const selectedMonthLabel = computed(() => formatBusinessMonth(`${selectedMonth.value}-01`))
+const usesClassSessionTuition = computed(() => selectedMonth.value >= '2026-11')
 const sessionTotal = computed(() => summary.value
   ? Object.values(summary.value.sessionCounts).reduce((total, count) => total + count, 0)
   : 0)
@@ -82,7 +88,9 @@ const uniqueStaff = computed(() => {
   for (const item of summary.value?.staffPays ?? []) byId.set(item.staffId, { id: item.staffId, name: item.staffName })
   return [...byId.values()].sort((left, right) => left.name.localeCompare(right.name, 'vi'))
 })
-const missingRateCount = computed(() => (summary.value?.studentFees.filter((row) => row.monthlyFee === null).length ?? 0)
+const missingRateCount = computed(() => (usesClassSessionTuition.value
+  ? Math.max(0, (summary.value?.classes.length ?? 0) - (summary.value?.classTuitionRates.length ?? 0))
+  : (summary.value?.studentFees.filter((row) => row.monthlyFee === null).length ?? 0))
   + (summary.value?.staffPays.filter((row) => row.sessionFee === null).length ?? 0))
 
 function formatRate(value: number | null) {
@@ -93,7 +101,9 @@ function formatMoney(value: number | null | undefined) {
   return value === null || value === undefined ? '—' : `${moneyFormat.format(value)} ₫`
 }
 
-function moneyDraft(value: string): number | null {
+function moneyDraft(value: string | number | undefined): number | null {
+  if (typeof value === 'number') return Number.isSafeInteger(value) && value >= 0 ? value : null
+  if (value === undefined) return null
   if (!value.trim()) return null
   const number = Number(value)
   return Number.isSafeInteger(number) && number >= 0 ? number : null
@@ -106,13 +116,22 @@ function rateWidth(value: number | null) {
 
 function studentKey(row: MonthlySummaryStudentFee) { return `${row.classId}:${row.studentId}` }
 function staffKey(row: MonthlySummaryStaffPay) { return `${row.classId}:${row.staffId}` }
-function studentPaymentKey(row: MonthlySummaryStudentFee) { return row.rateId ?? `student:${studentKey(row)}` }
+function studentPaymentKey(row: MonthlySummaryStudentFee) { return `${row.billingModel}:${row.rateId ?? 'unrated'}:${row.studentId}` }
 function staffPaymentKey(row: MonthlySummaryStaffPay) { return row.rateId ?? `staff:${staffKey(row)}` }
 
 function syncDrafts(result: MonthlySummary) {
   for (const row of result.studentFees) {
     studentRateDrafts[studentKey(row)] = row.monthlyFee === null ? '' : String(row.monthlyFee)
     paymentDrafts[studentPaymentKey(row)] = String(row.balance ?? '')
+  }
+  for (const rate of result.classTuitionRates) classTuitionRateDrafts[rate.classId] = String(rate.sessionFee)
+  for (const classRow of result.classes) {
+    classTuitionRateDrafts[classRow.id] ??= ''
+    selectedDiscountStudentByClass[classRow.id] ??= ''
+    const selectedStudent = result.studentFees.find((row) => row.classId === classRow.id
+      && row.studentId === selectedDiscountStudentByClass[classRow.id])
+    if (selectedStudent) selectedStudentDiscountDrafts[classRow.id] = String(selectedStudent.discountPercent)
+    else selectedStudentDiscountDrafts[classRow.id] ??= ''
   }
   for (const row of result.staffPays) {
     staffRateDrafts[staffKey(row)] = row.sessionFee === null ? '' : String(row.sessionFee)
@@ -170,7 +189,9 @@ async function runAction(action: () => Promise<unknown>, successMessage: string 
 async function copyRates() {
   await runAction(
     () => copyPreviousMonthlyFinanceRates(selectedMonth.value),
-    (result: any) => `Đã sao chép ${result.copied_student_rates} mức học phí và ${result.copied_staff_rates} mức lương còn thiếu.`,
+    (result: any) => usesClassSessionTuition.value
+      ? `Đã sao chép ${result.copied_class_tuition_rates ?? 0} mức học phí lớp, ${result.copied_student_discounts ?? 0} giảm giá và ${result.copied_staff_rates} mức lương còn thiếu.`
+      : `Đã sao chép ${result.copied_student_rates} mức học phí và ${result.copied_staff_rates} mức lương còn thiếu.`,
   )
 }
 
@@ -182,6 +203,40 @@ async function saveStudentFee(row: MonthlySummaryStudentFee) {
     return
   }
   await runAction(() => saveMonthlyStudentRate({ month_key: selectedMonth.value, class_id: row.classId, student_id: row.studentId, monthly_fee: amount }), 'Đã lưu học phí tháng.')
+}
+
+async function saveClassTuitionFee(classId: string) {
+  const amount = moneyDraft(classTuitionRateDrafts[classId] ?? '')
+  if (amount === null) {
+    actionMessage.value = 'Nhập giá mỗi buổi bằng số nguyên VND không âm.'
+    actionError.value = true
+    return
+  }
+  await runAction(() => saveMonthlyClassTuitionRate({ month_key: selectedMonth.value, class_id: classId, session_fee: amount }), 'Đã lưu giá học phí mỗi buổi cho lớp.')
+}
+
+function chooseDiscountStudent(classId: string, studentId: string) {
+  selectedDiscountStudentByClass[classId] = studentId
+  const row = entriesForClass(classId).find((item) => item.studentId === studentId)
+  selectedStudentDiscountDrafts[classId] = row ? String(row.discountPercent) : ''
+}
+
+async function saveStudentDiscount(classId: string) {
+  const studentId = selectedDiscountStudentByClass[classId]
+  const row = entriesForClass(classId).find((item) => item.studentId === studentId)
+  const value = selectedStudentDiscountDrafts[classId]
+  const discount = typeof value === 'number' ? value : value === undefined || value.trim() === '' ? NaN : Number(value)
+  if (!row || !Number.isSafeInteger(discount) || discount < 0 || discount > 100) {
+    actionMessage.value = 'Chọn học sinh và nhập mức giảm là số nguyên từ 0 đến 100%.'
+    actionError.value = true
+    return
+  }
+  await runAction(() => saveMonthlyStudentTuitionDiscount({
+    month_key: selectedMonth.value,
+    class_id: classId,
+    student_id: studentId,
+    discount_percent: discount,
+  }), `Đã lưu giảm giá ${discount}% cho ${row.studentName}.`)
 }
 
 async function saveStaffFee(row: MonthlySummaryStaffPay) {
@@ -206,9 +261,18 @@ async function recordPayment(type: 'TUITION' | 'STAFF', row: MonthlySummaryStude
     actionError.value = true
     return
   }
+  const target = type === 'TUITION'
+    ? (row as MonthlySummaryStudentFee).billingModel === 'CLASS_SESSION'
+      ? {
+          target_type: 'TUITION' as const,
+          tuition_model: 'CLASS_SESSION' as const,
+          target_id: rateId,
+          student_id: (row as MonthlySummaryStudentFee).studentId,
+        }
+      : { target_type: 'TUITION' as const, tuition_model: 'MONTHLY' as const, target_id: rateId }
+    : { target_type: 'STAFF' as const, target_id: rateId }
   await runAction(() => recordMonthlyFinancePayment({
-    target_type: type,
-    target_id: rateId,
+    ...target,
     amount,
     transaction_date: paymentDate.value,
     payment_method: paymentMethod.value,
@@ -408,19 +472,58 @@ onBeforeUnmount(() => { requestVersion += 1 })
 
       <section class="monthly-summary-panel" aria-labelledby="monthly-summary-tuition-title">
         <div class="monthly-summary-section-heading">
-          <div><p class="monthly-summary-eyebrow">Học phí</p><h2 id="monthly-summary-tuition-title">Phải thu theo học sinh</h2></div>
+          <div><p class="monthly-summary-eyebrow">Học phí</p><h2 id="monthly-summary-tuition-title">{{ usesClassSessionTuition ? 'Phải thu theo lớp' : 'Phải thu theo học sinh' }}</h2></div>
           <button class="btn btn-outline-primary" type="button" :disabled="actionBusy" @click="copyRates"><AppIcon name="refresh" :size="15" /> Sao chép mức tháng trước</button>
         </div>
-        <p class="monthly-summary-footnote monthly-summary-footnote--top">Nhập mức tháng theo từng học sinh. Số phải thu được phân bổ theo số buổi không bị hủy trong thời gian membership hiệu lực.</p>
+        <p v-if="usesClassSessionTuition" class="monthly-summary-footnote monthly-summary-footnote--top">Nhập giá mỗi buổi cho lớp. Chọn học sinh để đặt giảm giá riêng; số phải thu tính theo các buổi không bị hủy trong thời gian membership hiệu lực.</p>
+        <p v-else class="monthly-summary-footnote monthly-summary-footnote--top">Nhập mức tháng theo từng học sinh. Số phải thu được phân bổ theo số buổi không bị hủy trong thời gian membership hiệu lực.</p>
         <div v-for="classRow in summary.classes" :key="`fees:${classRow.id}`" class="monthly-summary-class-fees">
           <h3>{{ classRow.code || classRow.name }} <span>{{ classRow.name }}</span></h3>
+          <div v-if="usesClassSessionTuition" class="monthly-summary-class-tuition-controls">
+            <div class="monthly-summary-class-tuition-controls__rate">
+              <label :for="`class-tuition-rate-${classRow.id}`">Giá học phí mỗi buổi (VND)</label>
+              <div class="monthly-summary-rate-editor">
+                <input :id="`class-tuition-rate-${classRow.id}`" v-model="classTuitionRateDrafts[classRow.id]" type="number" min="0" step="1000" :aria-label="`Giá học phí mỗi buổi của lớp ${classRow.name}`" />
+                <button class="btn btn-sm btn-outline-primary" type="button" :disabled="actionBusy" @click="saveClassTuitionFee(classRow.id)">Lưu giá lớp</button>
+              </div>
+            </div>
+            <div class="monthly-summary-class-tuition-controls__discount">
+              <label :for="`discount-student-${classRow.id}`">Giảm giá theo học sinh</label>
+              <select
+                :id="`discount-student-${classRow.id}`"
+                :value="selectedDiscountStudentByClass[classRow.id] ?? ''"
+                :disabled="actionBusy || !entriesForClass(classRow.id).length"
+                @change="chooseDiscountStudent(classRow.id, ($event.target as HTMLSelectElement).value)"
+              >
+                <option value="">Chọn học sinh</option>
+                <option v-for="row in entriesForClass(classRow.id)" :key="row.studentId" :value="row.studentId">{{ row.studentName }}</option>
+              </select>
+              <div class="monthly-summary-rate-editor">
+                <input
+                  v-model="selectedStudentDiscountDrafts[classRow.id]"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="1"
+                  :disabled="actionBusy || !selectedDiscountStudentByClass[classRow.id]"
+                  :aria-label="`Phần trăm giảm giá lớp ${classRow.name}`"
+                />
+                <span>%</span>
+                <button class="btn btn-sm btn-outline-primary" type="button" :disabled="actionBusy || !selectedDiscountStudentByClass[classRow.id]" @click="saveStudentDiscount(classRow.id)">Lưu giảm giá</button>
+              </div>
+            </div>
+          </div>
           <div class="monthly-summary-table-wrap">
             <table class="monthly-summary-table">
-              <thead><tr><th>Học sinh</th><th>Mức học phí/tháng</th><th>Buổi tính phí</th><th>Phải thu</th><th>Đã thu</th><th>Còn lại</th><th></th></tr></thead>
+              <thead>
+                <tr v-if="usesClassSessionTuition"><th>Học sinh</th><th>Giảm giá</th><th>Buổi tính phí</th><th>Phải thu</th><th>Đã thu</th><th>Còn lại</th><th></th></tr>
+                <tr v-else><th>Học sinh</th><th>Mức học phí/tháng</th><th>Buổi tính phí</th><th>Phải thu</th><th>Đã thu</th><th>Còn lại</th><th></th></tr>
+              </thead>
               <tbody>
                 <tr v-for="row in entriesForClass(classRow.id)" :key="studentKey(row)">
                   <td data-label="Học sinh">{{ row.studentName }}</td>
-                  <td data-label="Mức học phí/tháng"><div class="monthly-summary-rate-editor"><input v-model="studentRateDrafts[studentKey(row)]" type="number" min="0" step="1000" :aria-label="`Học phí tháng của ${row.studentName} lớp ${row.className}`" /><button class="btn btn-sm btn-outline-primary" type="button" :disabled="actionBusy" @click="saveStudentFee(row)">Lưu</button></div></td>
+                  <td v-if="usesClassSessionTuition" data-label="Giảm giá">{{ row.discountPercent }}%</td>
+                  <td v-else data-label="Mức học phí/tháng"><div class="monthly-summary-rate-editor"><input v-model="studentRateDrafts[studentKey(row)]" type="number" min="0" step="1000" :aria-label="`Học phí tháng của ${row.studentName} lớp ${row.className}`" /><button class="btn btn-sm btn-outline-primary" type="button" :disabled="actionBusy" @click="saveStudentFee(row)">Lưu</button></div></td>
                   <td data-label="Buổi tính phí">{{ row.eligibleSessionCount }}/{{ row.totalSessionCount }}</td><td data-label="Phải thu">{{ formatMoney(row.amountDue) }}</td><td data-label="Đã thu">{{ formatMoney(row.amountPaid) }}</td>
                   <td data-label="Còn lại">{{ formatMoney(row.balance) }}</td>
                   <td data-label="Thanh toán"><div class="monthly-summary-payment-editor"><input v-model="paymentDrafts[studentPaymentKey(row)]" type="number" min="1" step="1000" :aria-label="`Số tiền thu của ${row.studentName}`" /><button class="btn btn-sm btn-primary" type="button" :disabled="actionBusy || !row.rateId || !row.balance" @click="recordPayment('TUITION', row)">Thu</button></div></td>
@@ -552,6 +655,12 @@ onBeforeUnmount(() => { requestVersion += 1 })
 .monthly-summary-payment-editor input { width: 100px; }
 .monthly-summary-class-fees + .monthly-summary-class-fees { margin-top: 18px; }
 .monthly-summary-class-fees h3 { margin: 0 0 10px; }.monthly-summary-class-fees h3 span { margin-left: 6px; }
+.monthly-summary-class-tuition-controls { display: grid; grid-template-columns: minmax(220px, .8fr) minmax(300px, 1.2fr); gap: 14px; margin: 0 0 12px; border: 1px solid #e7eeeb; border-radius: 10px; padding: 12px; background: #fbfdfc; }
+.monthly-summary-class-tuition-controls > div { display: grid; align-content: start; gap: 6px; }
+.monthly-summary-class-tuition-controls label { color: var(--color-text-secondary); font-size: 11px; font-weight: 650; }
+.monthly-summary-class-tuition-controls select { min-height: 34px; border: 1px solid var(--color-border); border-radius: 7px; padding: 5px 8px; color: var(--color-text); background: #fff; font-size: 12px; }
+.monthly-summary-class-tuition-controls__discount .monthly-summary-rate-editor { flex-wrap: wrap; }
+.monthly-summary-class-tuition-controls__discount .monthly-summary-rate-editor input { width: 75px; min-width: 65px; }
 .monthly-summary-cash-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 9px; }
 .monthly-summary-cash-grid article { display: grid; gap: 5px; border: 1px solid #e7eeeb; border-radius: 11px; padding: 11px; }
 .monthly-summary-cash-grid strong { font-size: 14px; }.monthly-summary-cash-grid small { color: var(--color-text-secondary); font-size: 10px; }
@@ -576,7 +685,7 @@ onBeforeUnmount(() => { requestVersion += 1 })
 @media (max-width: 767.98px) {
   .monthly-summary-page { gap: 13px; }.monthly-summary-controls { width: 100%; }.monthly-summary-controls__input { min-width: 0; flex: 1; }.monthly-summary-controls__refresh { padding-inline: 10px; }
   .monthly-summary-session-card, .monthly-summary-panel { border-radius: 15px; padding: 16px; }.monthly-summary-status-grid { gap: 8px; }.monthly-summary-status { grid-template-columns: auto 1fr auto; gap: 6px; padding: 11px 9px; }.monthly-summary-status__label { font-size: 11px; }
-  .monthly-summary-section-heading { align-items: flex-start; }.monthly-summary-section-heading > .btn { white-space: nowrap; font-size: 11px; }
+  .monthly-summary-section-heading { align-items: flex-start; }.monthly-summary-section-heading > .btn { white-space: nowrap; font-size: 11px; }.monthly-summary-class-tuition-controls { grid-template-columns: 1fr; }
   .monthly-summary-cash-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }.monthly-summary-entry-form__grid { grid-template-columns: 1fr 1fr; }.monthly-summary-entry-form__description { grid-column: span 2; }
 }
 </style>

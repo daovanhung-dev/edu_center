@@ -2,7 +2,7 @@ import { supabase } from './supabase'
 import { invokeFunction } from './edge-functions'
 import type { AttendanceHistoryRow, ClassDetailRow, ClassMembershipDetailRow, ClassScheduleRow, ParentFeedbackListRow, ParentFeedbackRow, RoomRental, SessionRow, StudentCurrentClass, StudentCurrentClassSummary, StudentHistoryRow, TimesheetRow } from '@/shared/types/domain'
 import { buildMonthlySummary, getMonthlySummaryMonthBounds } from '@/shared/utils/monthly-summary'
-import type { MonthlyFinanceEntry, MonthlySummary, MonthlySummaryRosterRow, MonthlySummarySession } from '@/shared/utils/monthly-summary'
+import type { MonthlyFinanceEntry, MonthlySummary, MonthlySummaryClassTuitionRate, MonthlySummaryRosterRow, MonthlySummarySession, MonthlySummaryStudentTuitionDiscount } from '@/shared/utils/monthly-summary'
 
 async function unwrap<T>(request: PromiseLike<{ data: T | null; error: Error | null }>): Promise<T> {
   const { data, error } = await request
@@ -320,6 +320,7 @@ export async function getMySessions(): Promise<SessionRow[]> {
 export async function getMonthlySummary(monthKey: string): Promise<MonthlySummary> {
   const { startInclusive, endExclusive } = getMonthlySummaryMonthBounds(monthKey)
   const [year, month] = monthKey.split('-').map(Number)
+  const usesClassSessionTuition = monthKey >= '2026-11'
   const monthStart = `${monthKey}-01`
   const nextMonth = new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 10)
   const sessionPageSize = 500
@@ -390,8 +391,25 @@ export async function getMonthlySummary(monthKey: string): Promise<MonthlySummar
     .order('class_id')
     .order('staff_id')
     .range(from, to))
+  const classTuitionRates = usesClassSessionTuition
+    ? await loadPages<MonthlySummaryClassTuitionRate>((from, to) => supabase.from('monthly_finance_tuition_class_rates')
+      .select('id,class_id,session_fee')
+      .eq('year', year)
+      .eq('month', month)
+      .order('class_id')
+      .range(from, to))
+    : []
+  const studentTuitionDiscounts = usesClassSessionTuition
+    ? await loadPages<MonthlySummaryStudentTuitionDiscount>((from, to) => supabase.from('monthly_finance_tuition_student_discounts')
+      .select('class_id,student_id,discount_percent')
+      .eq('year', year)
+      .eq('month', month)
+      .order('class_id')
+      .order('student_id')
+      .range(from, to))
+    : []
 
-  const financeColumns = 'id,direction,entry_type,category,amount,transaction_date,payment_method,description,class_id,student_id,staff_id,student_rate_id,staff_rate_id,archived_at,classes(id,code,name),students(id,student_code,full_name),staff(id,staff_code,full_name)'
+  const financeColumns = 'id,direction,entry_type,category,amount,transaction_date,payment_method,description,class_id,student_id,staff_id,student_rate_id,class_tuition_rate_id,staff_rate_id,archived_at,classes(id,code,name),students(id,student_code,full_name),staff(id,staff_code,full_name)'
   const monthEntries = await loadPages<MonthlyFinanceEntry>((from, to) => supabase.from('monthly_finance_entries')
     .select(financeColumns)
     .gte('transaction_date', monthStart)
@@ -402,7 +420,7 @@ export async function getMonthlySummary(monthKey: string): Promise<MonthlySummar
     .range(from, to))
 
   const paymentEntries: MonthlyFinanceEntry[] = [...monthEntries]
-  const collectPayments = async (column: 'student_rate_id' | 'staff_rate_id', ids: string[]) => {
+  const collectPayments = async (column: 'student_rate_id' | 'class_tuition_rate_id' | 'staff_rate_id', ids: string[]) => {
     const uniqueIds = [...new Set(ids)].filter(Boolean)
     for (let idOffset = 0; idOffset < uniqueIds.length; idOffset += 100) {
       const idPage = uniqueIds.slice(idOffset, idOffset + 100)
@@ -418,6 +436,7 @@ export async function getMonthlySummary(monthKey: string): Promise<MonthlySummar
   }
   await Promise.all([
     collectPayments('student_rate_id', studentRates.map((row) => row.id)),
+    collectPayments('class_tuition_rate_id', classTuitionRates.map((row) => row.id)),
     collectPayments('staff_rate_id', staffRates.map((row) => row.id)),
   ])
   const uniquePaymentEntries = [...new Map(paymentEntries.map((entry) => [entry.id, entry])).values()]
@@ -432,6 +451,8 @@ export async function getMonthlySummary(monthKey: string): Promise<MonthlySummar
     staffRates,
     uniquePaymentEntries,
     monthEntries,
+    classTuitionRates,
+    studentTuitionDiscounts,
   )
 }
 

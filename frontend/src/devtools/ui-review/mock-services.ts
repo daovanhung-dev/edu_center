@@ -42,6 +42,8 @@ export const schedules: any[] = [
 ]
 const monthScheduleTemplates = new Map<string, any[]>()
 const monthlyStudentRateOverrides = new Map<string, number>()
+const monthlyClassTuitionRateOverrides = new Map<string, number>()
+const monthlyStudentDiscountOverrides = new Map<string, number>()
 const monthlyStaffRateOverrides = new Map<string, number>()
 const monthlyFinanceEntryOverrides = new Map<string, any[]>()
 
@@ -314,6 +316,28 @@ export async function getMonthlySummary(monthKey: string) {
       monthly_fee: monthlyStudentRateOverrides.get(key) ?? 850000,
     }
   })
+  const classIds = [...new Set([
+    ...monthSessions.map((session) => session.class_id),
+    ...monthMemberships.map((membership) => membership.class_id),
+  ])]
+  const classTuitionRates = monthKey >= '2026-11'
+    ? classIds.map((class_id) => ({
+      id: `qa-class-tuition-rate-${class_id}-${monthKey}`,
+      class_id,
+      session_fee: monthlyClassTuitionRateOverrides.get(`${monthKey}:${class_id}`) ?? 220000,
+    }))
+    : []
+  const studentTuitionDiscounts = monthKey >= '2026-11'
+    ? monthMemberships.flatMap((membership) => {
+      const key = `${monthKey}:${membership.class_id}:${membership.student_id}`
+      const discountPercent = monthlyStudentDiscountOverrides.get(key)
+      return discountPercent === undefined ? [] : [{
+        class_id: membership.class_id,
+        student_id: membership.student_id,
+        discount_percent: discountPercent,
+      }]
+    })
+    : []
   const staffPairs = [...new Map(assignments.map((row: any) => [`${row.session_id}:${row.staff_id}`, row])).values()]
   const staffRatePairs = [...new Map(staffPairs.map((assignment: any) => {
     const session = monthSessions.find((row) => row.id === assignment.session_id)!
@@ -326,19 +350,29 @@ export async function getMonthlySummary(monthKey: string) {
     session_fee: monthlyStaffRateOverrides.get(`${monthKey}:${pair.class_id}:${pair.staff_id}`) ?? 280000,
   }))
   const priorEntries = monthlyFinanceEntryOverrides.get(monthKey) || [
-    { id: `qa-entry-tuition-${monthKey}`, direction: 'INCOME', entry_type: 'TUITION_PAYMENT', category: 'Học phí', amount: 350000, transaction_date: `${monthKey}-20`, payment_method: 'BANK_TRANSFER', description: 'QA- Thu học phí đợt 1', class_id: 'qa-class-1', student_id: 'qa-student-1', staff_id: null, student_rate_id: studentRates.find((rate) => rate.student_id === 'qa-student-1')?.id || null, staff_rate_id: null, archived_at: null, classes: classes[0], students: students[0] },
-    { id: `qa-entry-operations-${monthKey}`, direction: 'EXPENSE', entry_type: 'MANUAL', category: 'Vận hành', amount: 120000, transaction_date: `${monthKey}-22`, payment_method: 'CASH', description: 'QA- Chi phí vật dụng lớp', class_id: 'qa-class-1', student_id: null, staff_id: null, student_rate_id: null, staff_rate_id: null, archived_at: null, classes: classes[0] },
+    { id: `qa-entry-tuition-${monthKey}`, direction: 'INCOME', entry_type: 'TUITION_PAYMENT', category: 'Học phí', amount: 350000, transaction_date: `${monthKey}-20`, payment_method: 'BANK_TRANSFER', description: 'QA- Thu học phí đợt 1', class_id: 'qa-class-1', student_id: 'qa-student-1', staff_id: null, student_rate_id: monthKey < '2026-11' ? studentRates.find((rate) => rate.student_id === 'qa-student-1')?.id || null : null, class_tuition_rate_id: monthKey >= '2026-11' ? classTuitionRates.find((rate) => rate.class_id === 'qa-class-1')?.id || null : null, staff_rate_id: null, archived_at: null, classes: classes[0], students: students[0] },
+    { id: `qa-entry-operations-${monthKey}`, direction: 'EXPENSE', entry_type: 'MANUAL', category: 'Vận hành', amount: 120000, transaction_date: `${monthKey}-22`, payment_method: 'CASH', description: 'QA- Chi phí vật dụng lớp', class_id: 'qa-class-1', student_id: null, staff_id: null, student_rate_id: null, class_tuition_rate_id: null, staff_rate_id: null, archived_at: null, classes: classes[0] },
   ]
-  return buildMonthlySummary(monthKey, monthSessions, rosterRows, monthMemberships, assignments, studentRates, staffRates, priorEntries, priorEntries)
+  return buildMonthlySummary(monthKey, monthSessions, rosterRows, monthMemberships, assignments, studentRates, staffRates, priorEntries, priorEntries, classTuitionRates, studentTuitionDiscounts)
 }
 
 export async function copyPreviousMonthlyFinanceRates(month_key: string) {
   await query(true)
-  return { copied_student_rates: 0, copied_staff_rates: 0 }
+  return { copied_student_rates: 0, copied_class_tuition_rates: 0, copied_student_discounts: 0, copied_staff_rates: 0 }
 }
 export async function saveMonthlyStudentRate(input: any) {
   await query(true)
   monthlyStudentRateOverrides.set(`${input.month_key}:${input.class_id}:${input.student_id}`, input.monthly_fee)
+  return { saved: true }
+}
+export async function saveMonthlyClassTuitionRate(input: any) {
+  await query(true)
+  monthlyClassTuitionRateOverrides.set(`${input.month_key}:${input.class_id}`, input.session_fee)
+  return { saved: true }
+}
+export async function saveMonthlyStudentTuitionDiscount(input: any) {
+  await query(true)
+  monthlyStudentDiscountOverrides.set(`${input.month_key}:${input.class_id}:${input.student_id}`, input.discount_percent)
   return { saved: true }
 }
 export async function saveMonthlyStaffRate(input: any) {
@@ -358,9 +392,10 @@ export async function recordMonthlyFinancePayment(input: any) {
     transaction_date: input.transaction_date,
     payment_method: input.payment_method,
     description: 'QA- Thanh toán thử trong UI review',
-    class_id: 'qa-class-1', student_id: input.target_type === 'TUITION' ? 'qa-student-1' : null,
+    class_id: 'qa-class-1', student_id: input.target_type === 'TUITION' ? input.student_id ?? 'qa-student-1' : null,
     staff_id: input.target_type === 'STAFF' ? 'qa-teacher-1' : null,
-    student_rate_id: input.target_type === 'TUITION' ? input.target_id : null,
+    student_rate_id: input.target_type === 'TUITION' && input.tuition_model !== 'CLASS_SESSION' ? input.target_id : null,
+    class_tuition_rate_id: input.target_type === 'TUITION' && input.tuition_model === 'CLASS_SESSION' ? input.target_id : null,
     staff_rate_id: input.target_type === 'STAFF' ? input.target_id : null,
     archived_at: null, classes: classes[0],
   })
@@ -370,7 +405,7 @@ export async function recordMonthlyFinancePayment(input: any) {
 export async function createMonthlyFinanceEntry(input: any) {
   await query(true)
   const entries = monthlyFinanceEntryOverrides.get(input.transaction_date.slice(0, 7)) || []
-  const entry = { ...input, id: `qa-entry-${Date.now()}`, entry_type: 'MANUAL', student_id: null, student_rate_id: null, staff_rate_id: null, archived_at: null }
+  const entry = { ...input, id: `qa-entry-${Date.now()}`, entry_type: 'MANUAL', student_id: null, student_rate_id: null, class_tuition_rate_id: null, staff_rate_id: null, archived_at: null }
   entries.push(entry)
   monthlyFinanceEntryOverrides.set(input.transaction_date.slice(0, 7), entries)
   return { entry_id: entry.id, saved: true }

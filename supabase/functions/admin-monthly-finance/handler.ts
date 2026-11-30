@@ -15,6 +15,8 @@ interface CodedError extends Error {
 export interface MonthlyFinanceStore {
   copyPreviousMonth(monthKey: string, actorUserId: string): Promise<MonthlyFinanceResult>;
   saveStudentRate(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
+  saveClassTuitionRate(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
+  saveStudentTuitionDiscount(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   saveStaffRate(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   recordPayment(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   createEntry(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
@@ -32,6 +34,7 @@ const MONTH_PATTERN = /^(\d{4})-(0[1-9]|1[0-2])$/;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const PAYMENT_METHODS: PaymentMethod[] = ["CASH", "BANK_TRANSFER", "OTHER"];
 const DIRECTIONS: FinanceDirection[] = ["INCOME", "EXPENSE"];
+const SESSION_TUITION_START_MONTH = "2026-11";
 
 function codedError(code: string): CodedError {
   return Object.assign(new Error(code), { code });
@@ -48,6 +51,19 @@ function requireUuid(value: unknown): string {
 
 function requireMonth(value: unknown): string {
   if (typeof value !== "string" || !MONTH_PATTERN.test(value)) throw codedError("INVALID_INPUT");
+  return value;
+}
+
+function requireSessionTuitionMonth(value: unknown): string {
+  const monthKey = requireMonth(value);
+  if (monthKey < SESSION_TUITION_START_MONTH) throw codedError("INVALID_INPUT");
+  return monthKey;
+}
+
+function requireDiscountPercent(value: unknown): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > 100) {
+    throw codedError("INVALID_INPUT");
+  }
   return value;
 }
 
@@ -107,6 +123,21 @@ function normalizeOperation(input: MonthlyFinanceInput): MonthlyFinanceInput {
         student_id: requireUuid(input.student_id),
         monthly_fee: requireAmount(input.monthly_fee, true),
       };
+    case "save_class_tuition_rate":
+      return {
+        operation: input.operation,
+        month_key: requireSessionTuitionMonth(input.month_key),
+        class_id: requireUuid(input.class_id),
+        session_fee: requireAmount(input.session_fee, true),
+      };
+    case "save_student_tuition_discount":
+      return {
+        operation: input.operation,
+        month_key: requireSessionTuitionMonth(input.month_key),
+        class_id: requireUuid(input.class_id),
+        student_id: requireUuid(input.student_id),
+        discount_percent: requireDiscountPercent(input.discount_percent),
+      };
     case "save_staff_rate":
       return {
         operation: input.operation,
@@ -117,14 +148,33 @@ function normalizeOperation(input: MonthlyFinanceInput): MonthlyFinanceInput {
       };
     case "record_payment":
       if (input.target_type !== "TUITION" && input.target_type !== "STAFF") throw codedError("INVALID_INPUT");
-      return {
-        operation: input.operation,
-        target_type: input.target_type,
-        target_id: requireUuid(input.target_id),
-        amount: requireAmount(input.amount),
-        transaction_date: requireDate(input.transaction_date),
-        payment_method: parsePaymentMethod(input.payment_method, true),
-      };
+      if (input.target_type === "STAFF") {
+        if (input.tuition_model !== undefined || input.student_id !== undefined) throw codedError("INVALID_INPUT");
+        return {
+          operation: input.operation,
+          target_type: input.target_type,
+          target_id: requireUuid(input.target_id),
+          amount: requireAmount(input.amount),
+          transaction_date: requireDate(input.transaction_date),
+          payment_method: parsePaymentMethod(input.payment_method, true),
+        };
+      }
+      {
+        const tuitionModel = input.tuition_model ?? "MONTHLY";
+        if (tuitionModel !== "MONTHLY" && tuitionModel !== "CLASS_SESSION") throw codedError("INVALID_INPUT");
+        const studentId = tuitionModel === "CLASS_SESSION" ? requireUuid(input.student_id) : undefined;
+        if (tuitionModel === "MONTHLY" && input.student_id !== undefined) throw codedError("INVALID_INPUT");
+        return {
+          operation: input.operation,
+          target_type: input.target_type,
+          target_id: requireUuid(input.target_id),
+          tuition_model: tuitionModel,
+          student_id: studentId,
+          amount: requireAmount(input.amount),
+          transaction_date: requireDate(input.transaction_date),
+          payment_method: parsePaymentMethod(input.payment_method, true),
+        };
+      }
     case "create_entry":
       return {
         operation: input.operation,
@@ -194,6 +244,12 @@ export function createMonthlyFinanceHandler(dependencies: MonthlyFinanceDependen
           break;
         case "save_student_rate":
           result = await store.saveStudentRate(input, caller.user.id);
+          break;
+        case "save_class_tuition_rate":
+          result = await store.saveClassTuitionRate(input, caller.user.id);
+          break;
+        case "save_student_tuition_discount":
+          result = await store.saveStudentTuitionDiscount(input, caller.user.id);
           break;
         case "save_staff_rate":
           result = await store.saveStaffRate(input, caller.user.id);

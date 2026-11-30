@@ -21,7 +21,8 @@ function request(body: unknown, method = "POST") {
 function dependencies(overrides: Partial<MonthlyFinanceDependencies> = {}) {
   const calls: { auth: number; operations: MonthlyFinanceInput[] } = { auth: 0, operations: [] };
   const store = Object.fromEntries([
-    "copyPreviousMonth", "saveStudentRate", "saveStaffRate", "recordPayment", "createEntry", "updateEntry", "archiveEntry",
+    "copyPreviousMonth", "saveStudentRate", "saveClassTuitionRate", "saveStudentTuitionDiscount",
+    "saveStaffRate", "recordPayment", "createEntry", "updateEntry", "archiveEntry",
   ].map((key) => [key, async (...args: unknown[]) => {
     const input = key === "copyPreviousMonth" ? { operation: key, month_key: args[0] } : args[0];
     calls.operations.push(input as MonthlyFinanceInput);
@@ -38,7 +39,64 @@ function dependencies(overrides: Partial<MonthlyFinanceDependencies> = {}) {
   return { calls, deps };
 }
 
-Deno.test("saves a validated monthly tuition rate through the admin store", async () => {
+Deno.test("saves a validated legacy monthly tuition rate only before the class tuition cutover", async () => {
+  const { calls, deps } = dependencies();
+  const handler = createMonthlyFinanceHandler(deps);
+  const response = await handler(request({
+    operation: "save_student_rate",
+    month_key: "2026-10",
+    class_id: QA_CLASS,
+    student_id: QA_STUDENT,
+    monthly_fee: 850000,
+  }));
+  const body = await response.json();
+  assert(response.status === 200 && body.success, "valid admin finance input should be accepted");
+  assert(calls.operations[0]?.monthly_fee === 850000, "the validated rate should reach the store");
+});
+
+Deno.test("saves a per-session class rate from November 2026", async () => {
+  const { calls, deps } = dependencies();
+  const handler = createMonthlyFinanceHandler(deps);
+  const response = await handler(request({
+    operation: "save_class_tuition_rate",
+    month_key: "2026-11",
+    class_id: QA_CLASS,
+    session_fee: 0,
+  }));
+  assert(response.status === 200, "zero is a valid class per-session rate");
+  assert(calls.operations[0]?.session_fee === 0, "validated class rate should reach the store");
+});
+
+Deno.test("accepts integer discounts from 0 through 100 and rejects fractional or out-of-range values", async () => {
+  const { calls, deps } = dependencies();
+  const handler = createMonthlyFinanceHandler(deps);
+  const valid = await handler(request({
+    operation: "save_student_tuition_discount",
+    month_key: "2026-11",
+    class_id: QA_CLASS,
+    student_id: QA_STUDENT,
+    discount_percent: 100,
+  }));
+  assert(valid.status === 200, "100 percent is a valid discount");
+  const fractional = await handler(request({
+    operation: "save_student_tuition_discount",
+    month_key: "2026-11",
+    class_id: QA_CLASS,
+    student_id: QA_STUDENT,
+    discount_percent: 12.5,
+  }));
+  const tooHigh = await handler(request({
+    operation: "save_student_tuition_discount",
+    month_key: "2026-11",
+    class_id: QA_CLASS,
+    student_id: QA_STUDENT,
+    discount_percent: 101,
+  }));
+  assert(fractional.status === 400 && tooHigh.status === 400, "fractional and out-of-range discounts should be rejected");
+  assert(calls.operations.length === 1 && calls.operations[0]?.discount_percent === 100, "invalid discounts must not reach the store");
+});
+
+Deno.test("keeps the legacy monthly-rate command compatible during the frontend cutover", async () => {
   const { calls, deps } = dependencies();
   const handler = createMonthlyFinanceHandler(deps);
   const response = await handler(request({
@@ -48,9 +106,8 @@ Deno.test("saves a validated monthly tuition rate through the admin store", asyn
     student_id: QA_STUDENT,
     monthly_fee: 850000,
   }));
-  const body = await response.json();
-  assert(response.status === 200 && body.success, "valid admin finance input should be accepted");
-  assert(calls.operations[0]?.monthly_fee === 850000, "the validated rate should reach the store");
+  assert(response.status === 200, "previously deployed clients may complete a legacy save during rollout");
+  assert(calls.operations[0]?.monthly_fee === 850000, "the old operation remains backwards compatible");
 });
 
 Deno.test("rejects an unsafe or negative payment amount before writing", async () => {
@@ -66,6 +123,40 @@ Deno.test("rejects an unsafe or negative payment amount before writing", async (
   }));
   assert(response.status === 400, "negative payments should be rejected");
   assert(calls.operations.length === 0, "invalid requests must not reach the store");
+});
+
+Deno.test("routes a class-session tuition payment with the selected student", async () => {
+  const { calls, deps } = dependencies();
+  const handler = createMonthlyFinanceHandler(deps);
+  const response = await handler(request({
+    operation: "record_payment",
+    target_type: "TUITION",
+    target_id: QA_CLASS,
+    tuition_model: "CLASS_SESSION",
+    student_id: QA_STUDENT,
+    amount: 50000,
+    transaction_date: "2026-11-30",
+    payment_method: "CASH",
+  }));
+  assert(response.status === 200, "class-session tuition payments should be accepted");
+  assert(calls.operations[0]?.tuition_model === "CLASS_SESSION" && calls.operations[0]?.student_id === QA_STUDENT,
+    "the model and selected student should reach the transactional store");
+});
+
+Deno.test("requires a student id for a class-session tuition payment", async () => {
+  const { calls, deps } = dependencies();
+  const handler = createMonthlyFinanceHandler(deps);
+  const response = await handler(request({
+    operation: "record_payment",
+    target_type: "TUITION",
+    target_id: QA_CLASS,
+    tuition_model: "CLASS_SESSION",
+    amount: 50000,
+    transaction_date: "2026-11-30",
+    payment_method: "CASH",
+  }));
+  assert(response.status === 400, "a class-session payment without a student must be rejected");
+  assert(calls.operations.length === 0, "invalid payment targets must not reach the store");
 });
 
 Deno.test("denies non-admin roles before accessing finance data", async () => {

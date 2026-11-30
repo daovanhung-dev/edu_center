@@ -57,6 +57,18 @@ export interface MonthlySummaryStudentRate {
   monthly_fee: number | string
 }
 
+export interface MonthlySummaryClassTuitionRate {
+  id: string
+  class_id: string
+  session_fee: number | string
+}
+
+export interface MonthlySummaryStudentTuitionDiscount {
+  class_id: string
+  student_id: string
+  discount_percent: number | string
+}
+
 export interface MonthlySummaryStaffRate {
   id: string
   class_id: string
@@ -77,6 +89,7 @@ export interface MonthlyFinanceEntry {
   student_id: string | null
   staff_id: string | null
   student_rate_id: string | null
+  class_tuition_rate_id?: string | null
   staff_rate_id: string | null
   archived_at?: string | null
   classes?: MonthlySummaryClassInfo | MonthlySummaryClassInfo[] | null
@@ -85,6 +98,7 @@ export interface MonthlyFinanceEntry {
 }
 
 export interface MonthlySummaryStudentFee {
+  billingModel: 'MONTHLY' | 'CLASS_SESSION'
   rateId: string | null
   classId: string
   classCode: string | null
@@ -93,6 +107,8 @@ export interface MonthlySummaryStudentFee {
   studentCode: string | null
   studentName: string
   monthlyFee: number | null
+  sessionFee: number | null
+  discountPercent: number
   eligibleSessionCount: number
   totalSessionCount: number
   amountDue: number | null
@@ -139,6 +155,7 @@ export interface MonthlySummary {
   attendanceCoverageRate: number | null
   attendanceRate: number | null
   classes: MonthlySummaryClass[]
+  classTuitionRates: Array<{ id: string; classId: string; sessionFee: number }>
   studentFees: MonthlySummaryStudentFee[]
   staffPays: MonthlySummaryStaffPay[]
   financeEntries: MonthlyFinanceEntry[]
@@ -173,14 +190,34 @@ function inclusiveMonthEnd(monthKey: string): string {
   return date.toISOString().slice(0, 10)
 }
 
-function countPayments(entries: readonly MonthlyFinanceEntry[], rateId: string | null, type: 'TUITION' | 'STAFF'): number {
+function countPayments(
+  entries: readonly MonthlyFinanceEntry[],
+  rateId: string | null,
+  type: 'TUITION' | 'STAFF',
+  billingModel: MonthlySummaryStudentFee['billingModel'] = 'MONTHLY',
+  studentId?: string,
+): number {
   if (!rateId) return 0
   return entries.reduce((total, entry) => {
     if (entry.archived_at) return total
-    if (type === 'TUITION' && entry.student_rate_id !== rateId) return total
+    if (type === 'TUITION' && billingModel === 'CLASS_SESSION'
+      && (entry.class_tuition_rate_id !== rateId || entry.student_id !== studentId)) return total
+    if (type === 'TUITION' && billingModel === 'MONTHLY' && entry.student_rate_id !== rateId) return total
     if (type === 'STAFF' && entry.staff_rate_id !== rateId) return total
     return total + Number(entry.amount)
   }, 0)
+}
+
+function calculateDiscountedSessionTuition(sessionFee: number, sessionCount: number, discountPercent: number): number {
+  if (!Number.isSafeInteger(sessionFee) || sessionFee < 0
+    || !Number.isSafeInteger(sessionCount) || sessionCount < 0
+    || !Number.isSafeInteger(discountPercent) || discountPercent < 0 || discountPercent > 100) {
+    throw new RangeError('Invalid per-session tuition inputs')
+  }
+  const numerator = BigInt(sessionFee) * BigInt(sessionCount) * BigInt(100 - discountPercent)
+  const amountDue = (numerator + 50n) / 100n
+  if (amountDue > BigInt(Number.MAX_SAFE_INTEGER)) throw new RangeError('Tuition amount exceeds the safe VND range')
+  return Number(amountDue)
 }
 
 export function getMonthlySummaryMonthBounds(monthKey: string) {
@@ -211,6 +248,8 @@ export function buildMonthlySummary(
   staffRates: readonly MonthlySummaryStaffRate[] = [],
   paymentEntries: readonly MonthlyFinanceEntry[] = [],
   monthEntries: readonly MonthlyFinanceEntry[] = paymentEntries,
+  classTuitionRates: readonly MonthlySummaryClassTuitionRate[] = [],
+  studentTuitionDiscounts: readonly MonthlySummaryStudentTuitionDiscount[] = [],
 ): MonthlySummary {
   const sessionCounts = emptyCounts(SESSION_STATUSES)
   const attendanceCounts = emptyCounts(ATTENDANCE_STATUSES)
@@ -286,15 +325,30 @@ export function buildMonthlySummary(
 
   const monthStart = `${monthKey}-01`
   const monthEnd = inclusiveMonthEnd(monthKey)
+  const usesClassSessionTuition = monthKey >= '2026-11'
   const nonCancelledSessions = sessions.filter((session) => session.status !== 'CANCELLED')
   const studentRateByKey = new Map(studentRates.map((rate) => [`${rate.class_id}:${rate.student_id}`, rate]))
+  const classTuitionRateByClass = new Map(classTuitionRates.map((rate) => [rate.class_id, rate]))
+  const discountByStudentKey = new Map(studentTuitionDiscounts.map((discount) => [
+    `${discount.class_id}:${discount.student_id}`,
+    Number(discount.discount_percent),
+  ]))
+  const summaryClassTuitionRates = classTuitionRates.map((rate) => ({
+    id: rate.id,
+    classId: rate.class_id,
+    sessionFee: Number(rate.session_fee),
+  }))
   const studentFees = [...new Map(memberships.map((membership) => [`${membership.class_id}:${membership.student_id}`, membership])).values()]
     .filter((membership) => (membership.status === undefined || membership.status === 'ACTIVE' || Boolean(membership.end_date))
       && membership.start_date <= monthEnd && (!membership.end_date || membership.end_date >= monthStart))
     .map((membership) => {
       const classInfo = classMeta.get(membership.class_id) ?? one(membership.classes) ?? { id: membership.class_id, code: null, name: 'Lớp chưa đặt tên' }
       const studentInfo = one(membership.students)
-      const rate = studentRateByKey.get(`${membership.class_id}:${membership.student_id}`)
+      const monthlyRate = usesClassSessionTuition ? undefined : studentRateByKey.get(`${membership.class_id}:${membership.student_id}`)
+      const classTuitionRate = usesClassSessionTuition ? classTuitionRateByClass.get(membership.class_id) : undefined
+      const discountPercent = usesClassSessionTuition
+        ? (discountByStudentKey.get(`${membership.class_id}:${membership.student_id}`) ?? 0)
+        : 0
       const activeIntervals = memberships.filter((candidate) => candidate.class_id === membership.class_id && candidate.student_id === membership.student_id
         && (candidate.status === undefined || candidate.status === 'ACTIVE' || Boolean(candidate.end_date)))
       const classSessions = nonCancelledSessions.filter((session) => session.class_id === membership.class_id)
@@ -302,15 +356,28 @@ export function buildMonthlySummary(
         const businessDate = getBusinessDateKey(session.scheduled_start_at)
         return activeIntervals.some((interval) => interval.start_date <= businessDate && (!interval.end_date || interval.end_date >= businessDate))
       }).length
-      const monthlyFee = rate ? Number(rate.monthly_fee) : null
-      const amountDue = monthlyFee === null
-        ? null
-        : classSessions.length
-          ? Math.round(monthlyFee * eligibleSessionCount / classSessions.length)
-          : 0
-      const amountPaid = countPayments(paymentEntries, rate?.id ?? null, 'TUITION')
+      const monthlyFee = monthlyRate ? Number(monthlyRate.monthly_fee) : null
+      const sessionFee = classTuitionRate ? Number(classTuitionRate.session_fee) : null
+      const amountDue = usesClassSessionTuition
+        ? sessionFee === null
+          ? null
+          : calculateDiscountedSessionTuition(sessionFee, eligibleSessionCount, discountPercent)
+        : monthlyFee === null
+          ? null
+          : classSessions.length
+            ? Math.round(monthlyFee * eligibleSessionCount / classSessions.length)
+            : 0
+      const rateId = usesClassSessionTuition ? classTuitionRate?.id ?? null : monthlyRate?.id ?? null
+      const amountPaid = countPayments(
+        paymentEntries,
+        rateId,
+        'TUITION',
+        usesClassSessionTuition ? 'CLASS_SESSION' : 'MONTHLY',
+        membership.student_id,
+      )
       return {
-        rateId: rate?.id ?? null,
+        billingModel: usesClassSessionTuition ? 'CLASS_SESSION' as const : 'MONTHLY' as const,
+        rateId,
         classId: membership.class_id,
         classCode: classInfo.code,
         className: classInfo.name,
@@ -318,6 +385,8 @@ export function buildMonthlySummary(
         studentCode: studentInfo?.student_code ?? null,
         studentName: studentInfo?.full_name ?? 'Học sinh',
         monthlyFee,
+        sessionFee,
+        discountPercent,
         eligibleSessionCount,
         totalSessionCount: classSessions.length,
         amountDue,
@@ -386,6 +455,7 @@ export function buildMonthlySummary(
     attendanceCoverageRate: attendanceRosterCount ? attendanceRecordedCount / attendanceRosterCount : null,
     attendanceRate: rateDenominator ? rateNumerator / rateDenominator : null,
     classes,
+    classTuitionRates: summaryClassTuitionRates,
     studentFees,
     staffPays,
     financeEntries: [...activeMonthEntries].sort((left, right) => right.transaction_date.localeCompare(left.transaction_date)),

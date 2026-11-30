@@ -5,6 +5,8 @@ export interface MonthlyFinanceInput {
   operation:
     | "copy_previous_month"
     | "save_student_rate"
+    | "save_class_tuition_rate"
+    | "save_student_tuition_discount"
     | "save_staff_rate"
     | "record_payment"
     | "create_entry"
@@ -16,8 +18,10 @@ export interface MonthlyFinanceInput {
   staff_id?: string;
   monthly_fee?: number;
   session_fee?: number;
+  discount_percent?: number;
   target_type?: "TUITION" | "STAFF";
   target_id?: string;
+  tuition_model?: "MONTHLY" | "CLASS_SESSION";
   amount?: number;
   transaction_date?: string;
   payment_method?: PaymentMethod | null;
@@ -30,6 +34,8 @@ export interface MonthlyFinanceInput {
 
 export interface MonthlyFinanceResult {
   copied_student_rates?: number;
+  copied_class_tuition_rates?: number;
+  copied_student_discounts?: number;
   copied_staff_rates?: number;
   entry_id?: string;
   saved?: boolean;
