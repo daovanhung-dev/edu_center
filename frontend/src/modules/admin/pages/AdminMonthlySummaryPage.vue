@@ -615,8 +615,8 @@ onBeforeUnmount(() => { requestVersion += 1 })
           <div><p class="monthly-summary-eyebrow">Học phí</p><h2 id="monthly-summary-tuition-title">{{ usesClassSessionTuition ? 'Phải thu theo lớp' : 'Phải thu theo học sinh' }}</h2></div>
           <button class="btn btn-outline-primary" type="button" :disabled="actionBusy" @click="copyRates"><AppIcon name="refresh" :size="15" /> Sao chép mức tháng trước</button>
         </div>
-        <p v-if="usesClassSessionTuition" class="monthly-summary-footnote monthly-summary-footnote--top">Nhập giá mỗi buổi cho lớp. Chọn học sinh để đặt giảm giá riêng; số phải thu tính theo các buổi không bị hủy trong thời gian membership hiệu lực.</p>
-        <p v-else class="monthly-summary-footnote monthly-summary-footnote--top">Nhập mức tháng theo từng học sinh. Số phải thu được phân bổ theo số buổi không bị hủy trong thời gian membership hiệu lực.</p>
+        <p v-if="usesClassSessionTuition" class="monthly-summary-footnote monthly-summary-footnote--top">Nhập giá mỗi buổi cho lớp. Chọn học sinh để đặt giảm giá riêng; chỉ tính buổi không bị hủy có học sinh trong roster khi membership còn hiệu lực. Điểm danh không ảnh hưởng số buổi tính phí.</p>
+        <p v-else class="monthly-summary-footnote monthly-summary-footnote--top">Nhập mức tháng theo từng học sinh. Chỉ tính buổi không bị hủy có học sinh trong roster khi membership còn hiệu lực; điểm danh không ảnh hưởng số buổi phân bổ.</p>
         <div class="monthly-summary-cash-grid monthly-summary-cash-grid--three">
           <article><span>Học phí phải thu</span><strong>{{ formatMoney(summary.tuitionDueTotal) }}</strong></article>
           <article><span>Đã thu</span><strong>{{ formatMoney(summary.tuitionPaidTotal) }}</strong></article>
@@ -678,12 +678,12 @@ onBeforeUnmount(() => { requestVersion += 1 })
                   <td data-label="Còn lại">{{ formatMoney(row.balance) }}</td>
                   <td data-label="Thanh toán"><div class="monthly-summary-payment-editor"><input v-model="paymentDrafts[studentPaymentKey(row)]" type="number" min="1" step="1000" :aria-label="`Số tiền thu của ${row.studentName}`" /><button class="btn btn-sm btn-primary" type="button" :disabled="actionBusy || !row.rateId || !row.balance" @click="recordPayment('TUITION', row)">Thu</button></div></td>
                 </tr>
-                <tr v-if="!entriesForClass(classRow.id).length"><td colspan="7" class="monthly-summary-table-empty">Lớp chưa có membership hiệu lực trong tháng.</td></tr>
+                <tr v-if="!entriesForClass(classRow.id).length"><td colspan="7" class="monthly-summary-table-empty">Không có học sinh đang hoạt động với buổi tính phí trong tháng.</td></tr>
               </tbody>
             </table>
           </div>
         </div>
-        <AppState v-if="!summary.studentFees.length" kind="empty" title="Chưa có học sinh trong tháng" message="Tháng này chưa có membership hiệu lực để nhập học phí." />
+        <AppState v-if="!summary.studentFees.length" kind="empty" title="Chưa có học sinh trong tháng" message="Tháng này không có học sinh đang hoạt động với buổi tính phí trong roster." />
       </section>
 
       <section v-if="screen === 'finance-cash'" class="monthly-summary-panel" aria-labelledby="monthly-summary-cash-title">

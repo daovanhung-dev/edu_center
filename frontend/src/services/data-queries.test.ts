@@ -200,19 +200,29 @@ describe('monthly summary query', () => {
     expect(mockState.selections.some(({ table }) => table === 'session_staff')).toBe(false)
   })
 
-  it('loads finance summaries without fetching completed-session attendance roster', async () => {
+  it('loads finance tuition using student roster and current student status', async () => {
     mockState.responses.sessions = [{
-      id: 'qa-session-finance', class_id: 'qa-class-1', status: 'COMPLETED', scheduled_start_at: '2026-02-03T10:00:00+07:00',
+      id: 'qa-session-finance', class_id: 'qa-class-1', status: 'COMPLETED', scheduled_start_at: '2026-11-03T10:00:00+07:00',
       classes: { id: 'qa-class-1', code: 'QA-1', name: 'QA Toán' },
     }]
+    mockState.responses.class_memberships = [{
+      class_id: 'qa-class-1', student_id: 'qa-student-1', start_date: '2026-11-01', end_date: null, status: 'ACTIVE',
+      students: { id: 'qa-student-1', student_code: 'QA-S1', full_name: 'QA An', status: 'ACTIVE' },
+      classes: { id: 'qa-class-1', code: 'QA-1', name: 'QA Toán' },
+    }]
+    mockState.responses.session_students = [{ session_id: 'qa-session-finance', student_id: 'qa-student-1' }]
+    mockState.responses.monthly_finance_tuition_class_rates = [{ id: 'qa-class-rate', class_id: 'qa-class-1', session_fee: 100 }]
     mockState.responses.session_staff = [{
       session_id: 'qa-session-finance', staff_id: 'qa-teacher-1', staff: { id: 'qa-teacher-1', staff_code: 'QA-T1', full_name: 'QA Teacher' },
     }]
 
-    const summary = await getMonthlyFinanceSummary('2026-02')
+    const summary = await getMonthlyFinanceSummary('2026-11')
 
     expect(summary.staffPays[0]).toMatchObject({ staffName: 'QA Teacher', sessionCount: 1 })
-    expect(mockState.selections.some(({ table }) => table === 'session_students')).toBe(false)
+    expect(summary.studentFees[0]).toMatchObject({ studentId: 'qa-student-1', eligibleSessionCount: 1, amountDue: 100 })
+    expect(mockState.selections.find(({ table }) => table === 'class_memberships')?.columns)
+      .toContain('students(id,student_code,full_name,status)')
+    expect(mockState.selections.find(({ table }) => table === 'session_students')?.columns).toBe('session_id,student_id')
   })
 
   it('loads class tuition rates and student discounts from the November 2026 model', async () => {
@@ -223,9 +233,10 @@ describe('monthly summary query', () => {
     }]
     mockState.responses.class_memberships = [{
       class_id: 'qa-class-1', student_id: 'qa-student-1', start_date: '2026-11-01', end_date: null, status: 'ACTIVE',
-      students: { id: 'qa-student-1', student_code: 'QA-S-1', full_name: 'QA An' },
+      students: { id: 'qa-student-1', student_code: 'QA-S-1', full_name: 'QA An', status: 'ACTIVE' },
       classes: { id: 'qa-class-1', code: 'QA-1', name: 'QA Toán' },
     }]
+    mockState.responses.session_students = [{ session_id: 'qa-class-session', student_id: 'qa-student-1' }]
     mockState.responses.monthly_finance_student_rates = [
       { id: 'qa-legacy-rate', class_id: 'qa-class-1', student_id: 'qa-student-1', monthly_fee: 900000 },
     ]

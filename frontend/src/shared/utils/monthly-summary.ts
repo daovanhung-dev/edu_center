@@ -40,7 +40,9 @@ export interface MonthlySummaryMembership {
   start_date: string
   end_date: string | null
   status?: 'ACTIVE' | 'INACTIVE' | 'ARCHIVED'
-  students?: { id: string; student_code: string | null; full_name: string } | Array<{ id: string; student_code: string | null; full_name: string }> | null
+  students?: { id: string; student_code: string | null; full_name: string; status?: 'ACTIVE' | 'INACTIVE' | 'ARCHIVED' }
+    | Array<{ id: string; student_code: string | null; full_name: string; status?: 'ACTIVE' | 'INACTIVE' | 'ARCHIVED' }>
+    | null
   classes?: MonthlySummaryClassInfo | MonthlySummaryClassInfo[] | null
 }
 
@@ -452,6 +454,14 @@ export function buildMonthlySummary(
   const monthEnd = inclusiveMonthEnd(monthKey)
   const usesClassSessionTuition = monthKey >= '2026-11'
   const nonCancelledSessions = sessions.filter((session) => session.status !== 'CANCELLED')
+  const rosterSessionIdsByStudent = new Map<string, Set<string>>()
+  for (const row of rosterRows) {
+    const session = sessionById.get(row.session_id)
+    if (!session || session.status === 'CANCELLED') continue
+    const sessionIds = rosterSessionIdsByStudent.get(row.student_id) ?? new Set<string>()
+    sessionIds.add(row.session_id)
+    rosterSessionIdsByStudent.set(row.student_id, sessionIds)
+  }
   const studentRateByKey = new Map(studentRates.map((rate) => [`${rate.class_id}:${rate.student_id}`, rate]))
   const classTuitionRateByClass = new Map(classTuitionRates.map((rate) => [rate.class_id, rate]))
   const discountByStudentKey = new Map(studentTuitionDiscounts.map((discount) => [
@@ -463,10 +473,15 @@ export function buildMonthlySummary(
     classId: rate.class_id,
     sessionFee: Number(rate.session_fee),
   }))
-  const studentFees = [...new Map(memberships.map((membership) => [`${membership.class_id}:${membership.student_id}`, membership])).values()]
-    .filter((membership) => (membership.status === undefined || membership.status === 'ACTIVE' || Boolean(membership.end_date))
+  const billableMembershipCandidates = memberships.filter((membership) =>
+    (membership.status === undefined || membership.status === 'ACTIVE' || Boolean(membership.end_date))
       && membership.start_date <= monthEnd && (!membership.end_date || membership.end_date >= monthStart))
-    .map((membership) => {
+  const studentFees = [...new Map(billableMembershipCandidates.map((membership) => [
+    `${membership.class_id}:${membership.student_id}`,
+    membership,
+  ])).values()]
+    .filter((membership) => one(membership.students)?.status === 'ACTIVE')
+    .flatMap((membership) => {
       const classInfo = classMeta.get(membership.class_id) ?? one(membership.classes) ?? { id: membership.class_id, code: null, name: 'Lớp chưa đặt tên' }
       const studentInfo = one(membership.students)
       const monthlyRate = usesClassSessionTuition ? undefined : studentRateByKey.get(`${membership.class_id}:${membership.student_id}`)
@@ -477,10 +492,13 @@ export function buildMonthlySummary(
       const activeIntervals = memberships.filter((candidate) => candidate.class_id === membership.class_id && candidate.student_id === membership.student_id
         && (candidate.status === undefined || candidate.status === 'ACTIVE' || Boolean(candidate.end_date)))
       const classSessions = nonCancelledSessions.filter((session) => session.class_id === membership.class_id)
-      const eligibleSessionCount = classSessions.filter((session) => {
+      const rosterSessionIds = rosterSessionIdsByStudent.get(membership.student_id) ?? new Set<string>()
+      const eligibleSessionCount = new Set(classSessions.filter((session) => {
+        if (!rosterSessionIds.has(session.id)) return false
         const businessDate = getBusinessDateKey(session.scheduled_start_at)
         return activeIntervals.some((interval) => interval.start_date <= businessDate && (!interval.end_date || interval.end_date >= businessDate))
-      }).length
+      }).map((session) => session.id)).size
+      if (eligibleSessionCount === 0) return []
       const monthlyFee = monthlyRate ? Number(monthlyRate.monthly_fee) : null
       const sessionFee = classTuitionRate ? Number(classTuitionRate.session_fee) : null
       const amountDue = usesClassSessionTuition
@@ -500,7 +518,7 @@ export function buildMonthlySummary(
         usesClassSessionTuition ? 'CLASS_SESSION' : 'MONTHLY',
         membership.student_id,
       )
-      return {
+      return [{
         billingModel: usesClassSessionTuition ? 'CLASS_SESSION' as const : 'MONTHLY' as const,
         rateId,
         classId: membership.class_id,
@@ -517,7 +535,7 @@ export function buildMonthlySummary(
         amountDue,
         amountPaid,
         balance: amountDue === null ? null : Math.max(0, amountDue - amountPaid),
-      }
+      }]
     })
     .sort((left, right) => `${left.classCode ?? ''}:${left.studentName}`.localeCompare(`${right.classCode ?? ''}:${right.studentName}`, 'vi'))
 

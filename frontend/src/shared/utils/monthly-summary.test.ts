@@ -71,8 +71,11 @@ describe('monthly summary', () => {
       { id: 'qa-s1', class_id: 'qa-class', status: 'COMPLETED', scheduled_start_at: '2026-10-05T10:00:00+07:00', classes: { id: 'qa-class', code: 'QA-1', name: 'QA Toán' } },
       { id: 'qa-s2', class_id: 'qa-class', status: 'SCHEDULED', scheduled_start_at: '2026-10-20T10:00:00+07:00', classes: { id: 'qa-class', code: 'QA-1', name: 'QA Toán' } },
       { id: 'qa-s3', class_id: 'qa-class', status: 'CANCELLED', scheduled_start_at: '2026-10-25T10:00:00+07:00', classes: { id: 'qa-class', code: 'QA-1', name: 'QA Toán' } },
-    ], [], [
-      { class_id: 'qa-class', student_id: 'qa-student', start_date: '2026-10-15', end_date: null, students: { id: 'qa-student', student_code: 'QA-S1', full_name: 'QA Student' }, classes: { id: 'qa-class', code: 'QA-1', name: 'QA Toán' } },
+    ], [
+      { session_id: 'qa-s1', student_id: 'qa-student' },
+      { session_id: 'qa-s2', student_id: 'qa-student' },
+    ], [
+      { class_id: 'qa-class', student_id: 'qa-student', start_date: '2026-10-15', end_date: null, students: { id: 'qa-student', student_code: 'QA-S1', full_name: 'QA Student', status: 'ACTIVE' }, classes: { id: 'qa-class', code: 'QA-1', name: 'QA Toán' } },
     ], [
       { session_id: 'qa-s1', staff_id: 'qa-teacher', staff: { id: 'qa-teacher', staff_code: 'QA-T1', full_name: 'QA Teacher' } },
       { session_id: 'qa-s2', staff_id: 'qa-teacher', staff: { id: 'qa-teacher', staff_code: 'QA-T1', full_name: 'QA Teacher' } },
@@ -94,8 +97,12 @@ describe('monthly summary', () => {
   })
 
   it('returns null due and balances when legacy rates are missing', () => {
-    const summary = buildMonthlySummary('2026-10', [], [], [
-      { class_id: 'qa-class', student_id: 'qa-student', start_date: '2026-10-01', end_date: null },
+    const summary = buildMonthlySummary('2026-10', [
+      { id: 'qa-session', class_id: 'qa-class', status: 'SCHEDULED', scheduled_start_at: '2026-10-05T10:00:00+07:00' },
+    ], [
+      { session_id: 'qa-session', student_id: 'qa-student' },
+    ], [
+      { class_id: 'qa-class', student_id: 'qa-student', start_date: '2026-10-01', end_date: null, status: 'ACTIVE', students: { id: 'qa-student', student_code: 'QA-S1', full_name: 'QA Student', status: 'ACTIVE' } },
     ])
     expect(summary.studentFees[0]).toMatchObject({ billingModel: 'MONTHLY', monthlyFee: null, amountDue: null, balance: null })
     expect(summary.incomeTotal).toBe(0)
@@ -107,11 +114,18 @@ describe('monthly summary', () => {
       { id: 'qa-before-membership', class_id: 'qa-class', status: 'SCHEDULED', scheduled_start_at: '2026-11-05T10:00:00+07:00' },
       { id: 'qa-eligible-session', class_id: 'qa-class', status: 'COMPLETED', scheduled_start_at: '2026-11-20T10:00:00+07:00' },
       { id: 'qa-cancelled-session', class_id: 'qa-class', status: 'CANCELLED', scheduled_start_at: '2026-11-25T10:00:00+07:00' },
-    ], [], [
+    ], [
+      { session_id: 'qa-before-membership', student_id: 'qa-student-a' },
+      { session_id: 'qa-eligible-session', student_id: 'qa-student-a' },
+      { session_id: 'qa-eligible-session', student_id: 'qa-student-a' },
+      { session_id: 'qa-before-membership', student_id: 'qa-student-b' },
+      { session_id: 'qa-eligible-session', student_id: 'qa-student-b' },
+      { session_id: 'qa-cancelled-session', student_id: 'qa-student-b' },
+    ], [
       { class_id: 'qa-class', student_id: 'qa-student-a', start_date: '2026-11-15', end_date: null,
-        students: { id: 'qa-student-a', student_code: 'QA-A', full_name: 'QA An' } },
+        status: 'ACTIVE', students: { id: 'qa-student-a', student_code: 'QA-A', full_name: 'QA An', status: 'ACTIVE' } },
       { class_id: 'qa-class', student_id: 'qa-student-b', start_date: '2026-11-01', end_date: null,
-        students: { id: 'qa-student-b', student_code: 'QA-B', full_name: 'QA Bình' } },
+        status: 'ACTIVE', students: { id: 'qa-student-b', student_code: 'QA-B', full_name: 'QA Bình', status: 'ACTIVE' } },
     ], [], [], [], [
       { id: 'qa-class-payment-a', direction: 'INCOME', entry_type: 'TUITION_PAYMENT', category: 'Học phí', amount: 20, transaction_date: '2026-11-21', payment_method: 'CASH', description: null, class_id: 'qa-class', student_id: 'qa-student-a', staff_id: null, student_rate_id: null, class_tuition_rate_id: 'qa-class-rate', staff_rate_id: null },
     ], undefined, [
@@ -125,9 +139,42 @@ describe('monthly summary', () => {
     expect(summary.studentFees[1]).toMatchObject({ billingModel: 'CLASS_SESSION', discountPercent: 100, eligibleSessionCount: 2, amountDue: 0, amountPaid: 0, balance: 0 })
   })
 
+  it('shows only active students with rostered billable sessions and preserves completed learning history', () => {
+    const summary = buildMonthlySummary('2026-11', [
+      { id: 'qa-locked-completed', class_id: 'qa-class', status: 'COMPLETED', scheduled_start_at: '2026-11-05T10:00:00+07:00' },
+      { id: 'qa-active-scheduled', class_id: 'qa-class', status: 'SCHEDULED', scheduled_start_at: '2026-11-12T10:00:00+07:00' },
+      { id: 'qa-cancelled', class_id: 'qa-class', status: 'CANCELLED', scheduled_start_at: '2026-11-19T10:00:00+07:00' },
+    ], [
+      { session_id: 'qa-locked-completed', student_id: 'qa-locked', students: { id: 'qa-locked', student_code: 'QA-LOCKED', full_name: 'QA Đã khóa' } },
+      { session_id: 'qa-active-scheduled', student_id: 'qa-active' },
+      { session_id: 'qa-active-scheduled', student_id: 'qa-active' },
+      { session_id: 'qa-cancelled', student_id: 'qa-active' },
+    ], [
+      { class_id: 'qa-class', student_id: 'qa-locked', start_date: '2026-11-01', end_date: null, status: 'ACTIVE',
+        students: { id: 'qa-locked', student_code: 'QA-LOCKED', full_name: 'QA Đã khóa', status: 'INACTIVE' } },
+      { class_id: 'qa-class', student_id: 'qa-active', start_date: '2026-11-10', end_date: null, status: 'ACTIVE',
+        students: { id: 'qa-active', student_code: 'QA-ACTIVE', full_name: 'QA Đang học', status: 'ACTIVE' } },
+      { class_id: 'qa-class', student_id: 'qa-no-roster', start_date: '2026-11-01', end_date: null, status: 'ACTIVE',
+        students: { id: 'qa-no-roster', student_code: 'QA-NO-ROSTER', full_name: 'QA Không có roster', status: 'ACTIVE' } },
+    ], [], [], [], [], undefined, [
+      { id: 'qa-class-rate', class_id: 'qa-class', session_fee: 100 },
+    ])
+
+    expect(summary.studentFees).toHaveLength(1)
+    expect(summary.studentFees[0]).toMatchObject({
+      studentId: 'qa-active', eligibleSessionCount: 1, totalSessionCount: 2, amountDue: 100,
+    })
+    expect(summary.students.map((student) => student.id)).toContain('qa-locked')
+  })
+
   it('does not fall back to legacy monthly rates after the class tuition cutover', () => {
-    const summary = buildMonthlySummary('2026-11', [], [], [
-      { class_id: 'qa-class', student_id: 'qa-student', start_date: '2026-11-01', end_date: null },
+    const summary = buildMonthlySummary('2026-11', [
+      { id: 'qa-session', class_id: 'qa-class', status: 'SCHEDULED', scheduled_start_at: '2026-11-05T10:00:00+07:00' },
+    ], [
+      { session_id: 'qa-session', student_id: 'qa-student' },
+    ], [
+      { class_id: 'qa-class', student_id: 'qa-student', start_date: '2026-11-01', end_date: null, status: 'ACTIVE',
+        students: { id: 'qa-student', student_code: 'QA-S1', full_name: 'QA Student', status: 'ACTIVE' } },
     ], [], [
       { id: 'qa-old-rate', class_id: 'qa-class', student_id: 'qa-student', monthly_fee: 900000 },
     ])
