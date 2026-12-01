@@ -50,7 +50,6 @@ interface BooleanRow {
 
 const NO_PAY_REASON = "Admin xác nhận buổi học không tính công.";
 const ASSIGNMENT_REMOVED_REASON = "Admin đã cập nhật phân công; giáo viên không còn được phân công cho buổi học này.";
-const NEW_ASSIGNMENT_PENDING_REASON = "Giáo viên mới được phân công sau khi điểm danh đã chốt; chờ Admin xác nhận tính công.";
 const ASSIGNMENT_CORRECTION_SETTING =
   "hvc.admin_session_teacher_correction_session_id";
 
@@ -281,6 +280,39 @@ async function applyEligible(
   }
 }
 
+async function ensurePendingTimesheetForAssignedTeacher(
+  tx: TransactionSql,
+  sessionId: string,
+  staffId: string,
+  actorUserId: string,
+): Promise<boolean> {
+  const existing = await tx<IdRow[]>`
+    select id
+    from public.timesheets
+    where session_id = ${sessionId}::uuid and staff_id = ${staffId}::uuid
+    for update
+  `;
+  if (existing.length) return false;
+
+  const inserted = await tx<IdRow[]>`
+    insert into public.timesheets(session_id, staff_id, status)
+    values (${sessionId}::uuid, ${staffId}::uuid, 'PENDING')
+    returning id
+  `;
+  const timesheetId = inserted[0]?.id;
+  if (!timesheetId) throw codedError("TIMESHEET_WRITE_FAILED");
+  await writeAudit(
+    tx,
+    actorUserId,
+    "TIMESHEET_ASSIGNMENT_SYNC_PENDING",
+    "timesheets",
+    timesheetId,
+    null,
+    { status: "PENDING", session_id: sessionId, staff_id: staffId },
+  );
+  return true;
+}
+
 function assignmentSnapshot(rows: SessionStaffRow[]) {
   return rows.map((row) => ({
     staff_id: row.staff_id,
@@ -418,6 +450,7 @@ export function createSessionTeachersStore(database: Sql = createDatabase()) {
             attendance_finalized: attendanceFinalized,
             timesheets_revoked: 0,
             timesheets_rejected: 0,
+            timesheets_pending_created: 0,
           };
         }
         if (attendanceFinalized) {
@@ -427,6 +460,7 @@ export function createSessionTeachersStore(database: Sql = createDatabase()) {
 
         let timesheetsRevoked = 0;
         let timesheetsRejected = 0;
+        let timesheetsPendingCreated = 0;
         if (attendanceFinalized) {
           for (const teacher of removed) {
             const result = await applyNotEligible(
@@ -436,18 +470,6 @@ export function createSessionTeachersStore(database: Sql = createDatabase()) {
               teacher.timesheet_eligible,
               actorUserId,
               ASSIGNMENT_REMOVED_REASON,
-            );
-            if (result === "REVOKED") timesheetsRevoked += 1;
-            if (result === "REJECTED") timesheetsRejected += 1;
-          }
-          for (const staffId of added) {
-            const result = await applyNotEligible(
-              tx,
-              sessionId,
-              staffId,
-              null,
-              actorUserId,
-              NEW_ASSIGNMENT_PENDING_REASON,
             );
             if (result === "REVOKED") timesheetsRevoked += 1;
             if (result === "REJECTED") timesheetsRejected += 1;
@@ -468,6 +490,13 @@ export function createSessionTeachersStore(database: Sql = createDatabase()) {
             select ${sessionId}::uuid, requested.staff_id, 'TEACHER', ${attendanceFinalized ? false : null}
             from unnest(${added}::uuid[]) as requested(staff_id)
           `;
+        }
+        if (attendanceFinalized) {
+          for (const staffId of sortedStaffIds) {
+            if (await ensurePendingTimesheetForAssignedTeacher(tx, sessionId, staffId, actorUserId)) {
+              timesheetsPendingCreated += 1;
+            }
+          }
         }
         await tx`
           update public.sessions
@@ -492,6 +521,7 @@ export function createSessionTeachersStore(database: Sql = createDatabase()) {
             `)[0]?.count ?? 0,
             timesheets_revoked: timesheetsRevoked,
             timesheets_rejected: timesheetsRejected,
+            timesheets_pending_created: timesheetsPendingCreated,
           },
         );
 
@@ -501,6 +531,7 @@ export function createSessionTeachersStore(database: Sql = createDatabase()) {
           attendance_finalized: attendanceFinalized,
           timesheets_revoked: timesheetsRevoked,
           timesheets_rejected: timesheetsRejected,
+          timesheets_pending_created: timesheetsPendingCreated,
         };
       });
     },

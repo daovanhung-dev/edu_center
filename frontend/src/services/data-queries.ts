@@ -583,7 +583,7 @@ export async function getParentFeedbackDetail(id: string): Promise<ParentFeedbac
 
 async function loadTimesheets(): Promise<TimesheetRow[]> {
   const rows = await unwrap<any[]>(supabase.from('timesheets')
-    .select('id,session_id,staff_id,status,submitted_at,approved_at,approved_by,rejection_reason,revoked_at,revoked_by,revoked_reason,notes,sessions(id,scheduled_start_at,scheduled_end_at,status,classes(name)),staff(id,staff_code,full_name)')
+    .select('id,session_id,staff_id,status,submitted_at,approved_at,approved_by,rejection_reason,revoked_at,revoked_by,revoked_reason,notes,sessions(id,class_id,scheduled_start_at,scheduled_end_at,status,classes(id,name)),staff(id,staff_code,full_name)')
     .order('submitted_at', { ascending: false }))
   return rows.map((row) => {
     const session = oneRelation(row.sessions)

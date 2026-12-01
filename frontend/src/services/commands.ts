@@ -194,6 +194,41 @@ export function reviewTimesheet(input: { timesheet_id: string; approve: boolean;
   return invokeFunction<typeof input, { timesheet_id: string; status: 'APPROVED' | 'REJECTED' }>('timesheet-review', input)
 }
 
+export type EditableTimesheetStatus = 'PENDING' | 'APPROVED' | 'REJECTED'
+
+export function updateTimesheetStatus(input: {
+  timesheet_id: string
+  status: EditableTimesheetStatus
+  reason: string
+}) {
+  return invokeFunction<typeof input, { timesheet_id: string; status: EditableTimesheetStatus; changed: boolean }>(
+    'timesheet-review', { operation: 'set_status', ...input },
+  )
+}
+
+export function bulkApproveTimesheetsForMonth(month_key: string) {
+  return invokeFunction<{ operation: 'bulk_approve_month'; month_key: string }, {
+    month_key: string
+    timesheets_approved: number
+  }>('timesheet-review', { operation: 'bulk_approve_month', month_key })
+}
+
+export function syncTimesheetsFromSchedule(month_key: string) {
+  return invokeFunction<{ operation: 'sync_month'; month_key: string }, {
+    month_key: string
+    sessions_completed: number
+    sessions_synced: number
+    sessions_skipped_incomplete: number
+    sessions_skipped_without_teacher: number
+    timesheets_created_approved: number
+    timesheets_approved: number
+    timesheets_revoked: number
+    timesheets_rejected: number
+    timesheets_preserved: number
+    teacher_eligibility_updated: number
+  }>('timesheet-review', { operation: 'sync_month', month_key })
+}
+
 export type MonthlyFinancePaymentMethod = 'CASH' | 'BANK_TRANSFER' | 'OTHER'
 export type MonthlyFinanceDirection = 'INCOME' | 'EXPENSE'
 
@@ -984,5 +1019,6 @@ export async function updateSessionTeachers(input: { session_id: string; staff_i
     attendance_finalized: boolean
     timesheets_revoked: number
     timesheets_rejected: number
+    timesheets_pending_created: number
   }>('admin-session-teachers', { operation: 'update_assignment', ...input })
 }

@@ -31,6 +31,7 @@ export interface AssignmentUpdateResult {
   attendance_finalized: boolean;
   timesheets_revoked: number;
   timesheets_rejected: number;
+  timesheets_pending_created: number;
 }
 
 export interface TimesheetUpdateResult {

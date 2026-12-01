@@ -35,6 +35,7 @@ function dependencies(options: {
         attendance_finalized: true,
         timesheets_revoked: 1,
         timesheets_rejected: 0,
+        timesheets_pending_created: 1,
       };
     },
     updateTimesheets: async (sessionId) => {

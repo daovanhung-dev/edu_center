@@ -9,6 +9,7 @@ import {
   adminExportStudentLogins,
   adminResetPasswordBulk,
   addClassMembership,
+  bulkApproveTimesheetsForMonth,
   addMonthWithWeekTemplate,
   createManualSession,
   deleteSession,
@@ -25,10 +26,12 @@ import {
   recordAdminSessionAttendance,
   setCompletedSessionTimesheets,
   submitParentFeedback,
+  syncTimesheetsFromSchedule,
   updateClassMembershipStartDateAndSyncFutureRosters,
   updateMyStaffProfile,
   updateSessionTeachers,
   updateSessionOccurrence,
+  updateTimesheetStatus,
 } from './commands'
 
 describe('session room scheduling commands', () => {
@@ -241,6 +244,23 @@ describe('session room scheduling commands', () => {
       operation: 'update_assignment',
       session_id: 'qa-session',
       staff_ids: ['qa-teacher-1', 'qa-teacher-2'],
+    })
+    expect(mockState.rpc).not.toHaveBeenCalled()
+  })
+
+  it('routes bulk approval, status correction and monthly sync through the review Edge Function', async () => {
+    await bulkApproveTimesheetsForMonth('2026-11')
+    await updateTimesheetStatus({ timesheet_id: 'qa-timesheet', status: 'APPROVED', reason: 'QA correction' })
+    await syncTimesheetsFromSchedule('2026-11')
+
+    expect(mockState.invokeFunction).toHaveBeenNthCalledWith(1, 'timesheet-review', {
+      operation: 'bulk_approve_month', month_key: '2026-11',
+    })
+    expect(mockState.invokeFunction).toHaveBeenNthCalledWith(2, 'timesheet-review', {
+      operation: 'set_status', timesheet_id: 'qa-timesheet', status: 'APPROVED', reason: 'QA correction',
+    })
+    expect(mockState.invokeFunction).toHaveBeenNthCalledWith(3, 'timesheet-review', {
+      operation: 'sync_month', month_key: '2026-11',
     })
     expect(mockState.rpc).not.toHaveBeenCalled()
   })

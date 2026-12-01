@@ -174,10 +174,11 @@ export interface TimesheetRow {
   notes: string | null
   sessions?: {
     id: string
+    class_id?: string
     scheduled_start_at: string
     scheduled_end_at: string
     status: SessionStatus
-    classes?: { name: string } | null
+    classes?: { id?: string; name: string } | null
   } | null
   staff?: { id: string; staff_code: string | null; full_name: string } | null
 }

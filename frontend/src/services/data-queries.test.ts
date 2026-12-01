@@ -550,7 +550,7 @@ describe('timesheet queries', () => {
         id: 'qa-timesheet', session_id: 'qa-session', staff_id: 'qa-teacher', status: 'PENDING',
         submitted_at: '2026-09-30T10:00:00Z', approved_at: null, approved_by: null,
         rejection_reason: null, notes: 'QA note',
-        sessions: [{ id: 'qa-session', scheduled_start_at: '2026-09-30T10:00:00Z', scheduled_end_at: '2026-09-30T12:00:00Z', status: 'COMPLETED', classes: [{ name: 'QA class' }] }],
+        sessions: [{ id: 'qa-session', class_id: 'qa-class', scheduled_start_at: '2026-09-30T10:00:00Z', scheduled_end_at: '2026-09-30T12:00:00Z', status: 'COMPLETED', classes: [{ id: 'qa-class', name: 'QA class' }] }],
         staff: [{ id: 'qa-teacher', staff_code: 'QA-T-1', full_name: 'QA Teacher' }],
       }],
     }
@@ -560,6 +560,7 @@ describe('timesheet queries', () => {
     const rows = await getMyTimesheets()
     expect(rows).toHaveLength(1)
     expect(rows[0].sessions?.classes?.name).toBe('QA class')
+    expect(rows[0].sessions?.class_id).toBe('qa-class')
     expect(rows[0].staff?.full_name).toBe('QA Teacher')
     expect(mockState.selections.find((item) => item.table === 'timesheets')?.columns).toContain('sessions(')
   })

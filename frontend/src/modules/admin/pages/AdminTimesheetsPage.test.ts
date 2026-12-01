@@ -6,7 +6,13 @@ import type { TimesheetRow, TimesheetStatus } from '@/shared/types/domain'
 import { formatBusinessMonth, getBusinessDateKey, shiftCalendarMonth } from '@/shared/utils/session-calendar'
 import AdminTimesheetsPage from './AdminTimesheetsPage.vue'
 
-const mocks = vi.hoisted(() => ({ getTimesheets: vi.fn(), reviewTimesheet: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+  getTimesheets: vi.fn(),
+  reviewTimesheet: vi.fn(),
+  updateTimesheetStatus: vi.fn(),
+  bulkApproveTimesheetsForMonth: vi.fn(),
+  syncTimesheetsFromSchedule: vi.fn(),
+}))
 vi.mock('bootstrap', () => ({
   Modal: class MockModal {
     constructor(private readonly element: HTMLElement) {}
@@ -23,7 +29,12 @@ vi.mock('bootstrap', () => ({
   },
 }))
 vi.mock('@/services/data-queries', () => ({ getTimesheets: mocks.getTimesheets }))
-vi.mock('@/services/commands', () => ({ reviewTimesheet: mocks.reviewTimesheet }))
+vi.mock('@/services/commands', () => ({
+  reviewTimesheet: mocks.reviewTimesheet,
+  updateTimesheetStatus: mocks.updateTimesheetStatus,
+  bulkApproveTimesheetsForMonth: mocks.bulkApproveTimesheetsForMonth,
+  syncTimesheetsFromSchedule: mocks.syncTimesheetsFromSchedule,
+}))
 
 function getPageOrBody(wrapper: ReturnType<typeof mount>, selector: string) {
   return wrapper.find(selector).exists() ? wrapper.get(selector) : new DOMWrapper(document.body).get(selector)
@@ -49,13 +60,23 @@ function makeTimesheet(id: string, status: TimesheetStatus, scheduledStartAt: st
     notes: `QA note ${id}`,
     sessions: {
       id: `qa-session-${id}`,
+      class_id: `qa-class-${id}`,
       scheduled_start_at: scheduledStartAt,
       scheduled_end_at: scheduledEndAt,
       status: 'COMPLETED',
-      classes: { name: `QA class ${id}` },
+      classes: { id: `qa-class-${id}`, name: `QA class ${id}` },
     },
     staff: { id: `qa-teacher-${id}`, staff_code: `QA-T-${id}`, full_name: `QA teacher ${id}` },
   }
+}
+
+function assignToClass(row: TimesheetRow, classId: string, className: string, teacherId: string, teacherName: string) {
+  if (row.sessions) {
+    row.sessions = { ...row.sessions, class_id: classId, classes: { id: classId, name: className } }
+  }
+  row.staff_id = teacherId
+  row.staff = { id: teacherId, staff_code: `QA-${teacherId}`, full_name: teacherName }
+  return row
 }
 
 const mountedWrappers: Array<{ unmount: () => void }> = []
@@ -66,8 +87,8 @@ function track<T extends { unmount: () => void }>(wrapper: T) {
   return wrapper
 }
 
-function mountPage() {
-  return track(mount(AdminTimesheetsPage, { global: { plugins: [createPinia()] } }))
+function mountPage(pinia = createPinia()) {
+  return track(mount(AdminTimesheetsPage, { global: { plugins: [pinia] } }))
 }
 
 function clickButtonWithText(wrapper: ReturnType<typeof mount>, label: string) {
@@ -94,6 +115,35 @@ describe('AdminTimesheetsPage', () => {
         row.rejection_reason = input.reason || null
       }
       return { timesheet_id: input.timesheet_id, status: input.approve ? 'APPROVED' : 'REJECTED' }
+    })
+    mocks.updateTimesheetStatus.mockReset().mockImplementation(async (input: { timesheet_id: string; status: TimesheetStatus }) => {
+      const row = qaTimesheets.find((item) => item.id === input.timesheet_id)
+      if (row) row.status = input.status
+      return { timesheet_id: input.timesheet_id, status: input.status, changed: true }
+    })
+    mocks.bulkApproveTimesheetsForMonth.mockReset().mockImplementation(async (monthKey: string) => {
+      let approved = 0
+      qaTimesheets.forEach((row) => {
+        if (row.status === 'PENDING' && row.sessions?.scheduled_start_at
+          && getBusinessDateKey(row.sessions.scheduled_start_at).startsWith(`${monthKey}-`)) {
+          row.status = 'APPROVED'
+          approved += 1
+        }
+      })
+      return { month_key: monthKey, timesheets_approved: approved }
+    })
+    mocks.syncTimesheetsFromSchedule.mockReset().mockResolvedValue({
+      month_key: getBusinessDateKey(new Date()).slice(0, 7),
+      sessions_completed: 1,
+      sessions_synced: 1,
+      sessions_skipped_incomplete: 0,
+      sessions_skipped_without_teacher: 0,
+      timesheets_created_approved: 1,
+      timesheets_approved: 0,
+      timesheets_revoked: 0,
+      timesheets_rejected: 0,
+      timesheets_preserved: 0,
+      teacher_eligibility_updated: 1,
     })
   })
 
@@ -180,6 +230,84 @@ describe('AdminTimesheetsPage', () => {
     expect(wrapper.findAll('.timesheet-review-table tbody tr')).toHaveLength(2)
     expect(wrapper.text()).toContain('Đã duyệt')
     expect(wrapper.text()).toContain('Bị từ chối')
+  })
+
+  it('shows one monthly row per class and deduplicates teachers', async () => {
+    const today = getBusinessDateKey(new Date())
+    qaTimesheets.splice(0, qaTimesheets.length,
+      assignToClass(makeTimesheet('class-1-teacher-1-a', 'APPROVED', `${today}T09:00:00+07:00`), 'qa-class-1', 'QA Toán 6', 'qa-teacher-1', 'QA Teacher One'),
+      assignToClass(makeTimesheet('class-1-teacher-1-b', 'REJECTED', `${today}T10:00:00+07:00`), 'qa-class-1', 'QA Toán 6', 'qa-teacher-1', 'QA Teacher One'),
+      assignToClass(makeTimesheet('class-1-teacher-2', 'PENDING', `${today}T11:00:00+07:00`), 'qa-class-1', 'QA Toán 6', 'qa-teacher-2', 'QA Teacher Two'),
+      assignToClass(makeTimesheet('class-2-teacher-3', 'APPROVED', `${today}T12:00:00+07:00`), 'qa-class-2', 'QA Tiếng Việt 5', 'qa-teacher-3', 'QA Teacher Three'),
+    )
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await clickButtonWithText(wrapper, 'Theo lớp')
+    const rows = wrapper.findAll('.timesheet-monthly-table tbody tr')
+    expect(rows).toHaveLength(2)
+    expect(rows[0].text()).toContain('QA Tiếng Việt 5')
+    expect(rows[1].text()).toContain('QA Toán 6')
+    expect(rows[1].text()).toContain('QA Teacher One')
+    expect(rows[1].text()).toContain('QA Teacher Two')
+    expect(rows[1].findAll('.badge')).toHaveLength(2)
+  })
+
+  it('bulk approves only pending timesheets in the month being viewed', async () => {
+    const today = getBusinessDateKey(new Date())
+    const nextMonth = shiftCalendarMonth(today, 1).slice(0, 7)
+    qaTimesheets.splice(0, qaTimesheets.length,
+      makeTimesheet('current-pending', 'PENDING', `${today}T09:00:00+07:00`),
+      makeTimesheet('next-month-pending', 'PENDING', `${nextMonth}-05T09:00:00+07:00`),
+      makeTimesheet('current-rejected', 'REJECTED', `${today}T11:00:00+07:00`),
+    )
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await clickButtonWithText(wrapper, 'Duyệt tất cả tháng này (1)')
+    expect(`${wrapper.text()} ${document.body.textContent || ''}`).toContain('Có 1 yêu cầu đang chờ duyệt trong tháng này')
+    await clickButtonWithText(wrapper, 'Duyệt tất cả')
+    await flushPromises()
+
+    expect(mocks.bulkApproveTimesheetsForMonth).toHaveBeenCalledWith(today.slice(0, 7))
+    expect(qaTimesheets.find((row) => row.id === 'current-pending')?.status).toBe('APPROVED')
+    expect(qaTimesheets.find((row) => row.id === 'next-month-pending')?.status).toBe('PENDING')
+    expect(qaTimesheets.find((row) => row.id === 'current-rejected')?.status).toBe('REJECTED')
+  })
+
+  it('synchronizes the month using the schedule and shows the result summary', async () => {
+    const today = getBusinessDateKey(new Date())
+    const pinia = createPinia()
+    const wrapper = mountPage(pinia)
+    await flushPromises()
+
+    await clickButtonWithText(wrapper, 'Đồng bộ chấm công theo lịch')
+    expect(`${wrapper.text()} ${document.body.textContent || ''}`).toContain('đủ điểm danh')
+    await clickButtonWithText(wrapper, 'Đồng bộ và duyệt')
+    await flushPromises()
+
+    expect(mocks.syncTimesheetsFromSchedule).toHaveBeenCalledWith(today.slice(0, 7))
+    expect(useToastStore(pinia).items.map((item) => item.message).join(' ')).toContain('Đồng bộ 1 buổi')
+  })
+
+  it('allows an Admin to correct a reviewed status with a reason', async () => {
+    const today = getBusinessDateKey(new Date())
+    qaTimesheets.splice(0, qaTimesheets.length, makeTimesheet('reviewed', 'APPROVED', `${today}T10:00:00+07:00`))
+    const pinia = createPinia()
+    const wrapper = mountPage(pinia)
+    await flushPromises()
+
+    await clickButtonWithText(wrapper, 'Sửa trạng thái')
+    await getPageOrBody(wrapper, '#timesheet-status').setValue('PENDING')
+    await getPageOrBody(wrapper, '#timesheet-status-reason').setValue('QA: sửa nhầm trạng thái')
+    await clickButtonWithText(wrapper, 'Lưu trạng thái')
+    await flushPromises()
+
+    expect(mocks.updateTimesheetStatus).toHaveBeenCalledWith({
+      timesheet_id: 'reviewed', status: 'PENDING', reason: 'QA: sửa nhầm trạng thái',
+    })
+    expect(qaTimesheets[0].status).toBe('PENDING')
+    expect(useToastStore(pinia).items.map((item) => item.message)).toContain('Đã cập nhật trạng thái chấm công.')
   })
 
   it('navigates to another month and selects its earliest pending date', async () => {

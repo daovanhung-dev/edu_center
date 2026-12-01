@@ -198,6 +198,7 @@
 | supabase/functions/_shared/cors.ts | Supabase / Edge Functions | TypeScript | Helper Edge Function: xử lý CORS và preflight dùng chung. |
 | supabase/functions/_shared/password-reset.ts | Supabase / Edge Functions | TypeScript | Helper Edge Function: tiện ích chung cho reset mật khẩu. |
 | supabase/functions/_shared/response.ts | Supabase / Edge Functions | TypeScript | Helper Edge Function: chuẩn hóa response thành công/lỗi và trace id. |
+| supabase/functions/_shared/timesheet-database.ts | Supabase / Edge Functions | TypeScript | Helper Edge Function: timesheet database. |
 | supabase/functions/admin-account-status/index.ts | Supabase / Edge Functions | TypeScript | HTTP entrypoint cho route: đổi trạng thái tài khoản theo quyền Admin. |
 | supabase/functions/admin-class-membership/config.toml | Supabase / Edge Functions | TOML/config | Cấu hình JWT/deploy riêng cho route admin-class-membership. |
 | supabase/functions/admin-class-membership/database.integration.test.ts | Supabase / Edge Functions | TypeScript | Test hồi quy cho database integration. |
@@ -296,8 +297,19 @@
 | supabase/functions/teacher-update-my-profile/store.test.ts | Supabase / Edge Functions | TypeScript | Test hồi quy cho store. |
 | supabase/functions/teacher-update-my-profile/store.ts | Supabase / Edge Functions | TypeScript | File TypeScript thuộc Supabase / Edge Functions: store. |
 | supabase/functions/teacher-update-my-profile/types.ts | Supabase / Edge Functions | TypeScript | File TypeScript thuộc Supabase / Edge Functions: types. |
+| supabase/functions/timesheet-review/deno.json | Supabase / Edge Functions | JSON/config | Cấu hình deno. |
+| supabase/functions/timesheet-review/deno.lock | Supabase / Edge Functions | Deno lockfile | File Deno lockfile thuộc Supabase / Edge Functions: deno. |
+| supabase/functions/timesheet-review/handler.test.ts | Supabase / Edge Functions | TypeScript | Kiểm thử handler của route timesheet-review với phụ thuộc giả lập. |
+| supabase/functions/timesheet-review/handler.ts | Supabase / Edge Functions | TypeScript | Logic có thể kiểm thử tách biệt cho route: Admin duyệt/từ chối yêu cầu chấm công qua server. |
 | supabase/functions/timesheet-review/index.ts | Supabase / Edge Functions | TypeScript | HTTP entrypoint cho route: Admin duyệt/từ chối yêu cầu chấm công qua server. |
+| supabase/functions/timesheet-review/store.test.ts | Supabase / Edge Functions | TypeScript | Test hồi quy cho store. |
+| supabase/functions/timesheet-review/store.ts | Supabase / Edge Functions | TypeScript | File TypeScript thuộc Supabase / Edge Functions: store. |
+| supabase/functions/timesheet-submit/deno.json | Supabase / Edge Functions | JSON/config | Cấu hình deno. |
+| supabase/functions/timesheet-submit/deno.lock | Supabase / Edge Functions | Deno lockfile | File Deno lockfile thuộc Supabase / Edge Functions: deno. |
+| supabase/functions/timesheet-submit/handler.test.ts | Supabase / Edge Functions | TypeScript | Kiểm thử handler của route timesheet-submit với phụ thuộc giả lập. |
+| supabase/functions/timesheet-submit/handler.ts | Supabase / Edge Functions | TypeScript | Logic có thể kiểm thử tách biệt cho route: giáo viên gửi yêu cầu chấm công cho buổi đã hoàn tất. |
 | supabase/functions/timesheet-submit/index.ts | Supabase / Edge Functions | TypeScript | HTTP entrypoint cho route: giáo viên gửi yêu cầu chấm công cho buổi đã hoàn tất. |
+| supabase/functions/timesheet-submit/store.ts | Supabase / Edge Functions | TypeScript | File TypeScript thuộc Supabase / Edge Functions: store. |
 | supabase/migrations/0001_extensions.sql | Supabase / migrations | SQL | Bật các PostgreSQL extension nền tảng được schema sử dụng. |
 | supabase/migrations/0002_enums.sql | Supabase / migrations | SQL | Khai báo enum trạng thái, vai trò và chính sách nghiệp vụ ban đầu. |
 | supabase/migrations/0003_auth_profiles.sql | Supabase / migrations | SQL | Nối danh tính Supabase Auth với hồ sơ và trạng thái người dùng. |
@@ -370,6 +382,7 @@
 | supabase/migrations/0070_admin_session_teacher_corrections.sql | Supabase / migrations | SQL | Migration schema; đọc toàn bộ thay đổi và migration sau này có thể thay thế object. |
 | supabase/migrations/0071_monthly_class_tuition_rates.sql | Supabase / migrations | SQL | Migration schema; đọc toàn bộ thay đổi và migration sau này có thể thay thế object. |
 | supabase/migrations/0072_monthly_tuition_collection_modes.sql | Supabase / migrations | SQL | Migration schema; đọc toàn bộ thay đổi và migration sau này có thể thay thế object. |
+| supabase/migrations/0073_timesheet_monthly_sync_index.sql | Supabase / migrations | SQL | Migration schema; đọc toàn bộ thay đổi và migration sau này có thể thay thế object. |
 | supabase/seed.sql | Supabase / cấu hình và seed | SQL | Seed cho database local; không dùng làm căn cứ dữ liệu production. |
 | supabase/tests/admin_monthly_session_planning.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra admin monthly session planning bằng fixture database cô lập. |
 | supabase/tests/admin_session_attendance_timesheets.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra admin session attendance timesheets bằng fixture database cô lập. |
@@ -392,4 +405,4 @@
 | supabase/tests/student_future_session_roster_sync.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra student future session roster sync bằng fixture database cô lập. |
 | supabase/tests/timesheet_workflow.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra timesheet workflow bằng fixture database cô lập. |
 
-Tổng: 385 đường dẫn có trong inventory.
+Tổng: 398 đường dẫn có trong inventory.

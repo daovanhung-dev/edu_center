@@ -134,7 +134,11 @@ const knownCodes = [
   "TIMESHEET_NOT_FOUND",
   "TIMESHEET_ALREADY_SUBMITTED",
   "TIMESHEET_NOT_PENDING",
+  "TIMESHEET_NOT_ELIGIBLE",
   "REJECTION_REASON_REQUIRED",
+  "TIMESHEET_STATUS_REASON_REQUIRED",
+  "TIMESHEET_REVOKED_IMMUTABLE",
+  "TIMESHEET_WRITE_FAILED",
   "STUDENT_NOT_IN_CLASS_MONTH",
   "STAFF_NOT_ASSIGNED_TO_CLASS",
   "TUITION_RATE_NOT_FOUND",
@@ -199,7 +203,11 @@ const publicMessages: Record<string, string> = {
   TIMESHEET_NOT_FOUND: "Không tìm thấy bản ghi chấm công.",
   TIMESHEET_ALREADY_SUBMITTED: "Buổi học này đã được gửi chấm công.",
   TIMESHEET_NOT_PENDING: "Yêu cầu chấm công này đã được xử lý.",
+  TIMESHEET_NOT_ELIGIBLE: "Admin đã xác nhận buổi này không tính công cho bạn.",
   REJECTION_REASON_REQUIRED: "Nhập lý do trước khi từ chối chấm công.",
+  TIMESHEET_STATUS_REASON_REQUIRED: "Nhập lý do chỉnh sửa trạng thái chấm công.",
+  TIMESHEET_REVOKED_IMMUTABLE: "Yêu cầu đã thu hồi theo phân công và không thể sửa trạng thái trực tiếp.",
+  TIMESHEET_WRITE_FAILED: "Không thể lưu yêu cầu chấm công.",
   STUDENT_NOT_IN_CLASS_MONTH: "Học sinh không có membership hiệu lực trong tháng này.",
   STAFF_NOT_ASSIGNED_TO_CLASS: "Nhân sự chưa được phân công vào lớp trong tháng này.",
   TUITION_RATE_NOT_FOUND: "Không tìm thấy mức học phí của học sinh trong tháng.",
@@ -364,6 +372,8 @@ export function fromError(
         classified.code === "CLASS_TEACHER_LIMIT" ||
         classified.code === "SESSION_CANCELLED" ||
         classified.code === "SESSION_NOT_COMPLETED" ||
+        classified.code === "TIMESHEET_NOT_ELIGIBLE" ||
+        classified.code === "TIMESHEET_REVOKED_IMMUTABLE" ||
         classified.code === "ADMIN_ATTENDANCE_ASSIGNMENTS_LOCKED" ||
         classified.code === "ROOM_RENTAL_NOT_BOOKED" ||
         classified.code === "ROOM_RENTAL_CANNOT_CHANGE_STARTED" ||

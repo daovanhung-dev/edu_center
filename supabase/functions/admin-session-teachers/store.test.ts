@@ -24,6 +24,7 @@ function fakeDatabase(options: {
   timesheetApprove?: boolean;
   legacyCompletedWithoutDecisions?: boolean;
   failAudit?: boolean;
+  addedTimesheetStatus?: string;
 } = {}) {
   const initial: {
     sessionStaff: Array<{ staff_id: string; timesheet_eligible: boolean | null }>;
@@ -40,7 +41,7 @@ function fakeDatabase(options: {
     ],
     timesheets: [
       { id: "f0640000-0000-0000-0000-000000000401", staff_id: QA_REMOVED, status: "APPROVED", revoked_reason: null, rejection_reason: null },
-      { id: "f0640000-0000-0000-0000-000000000402", staff_id: QA_ADDED, status: "PENDING", revoked_reason: null, rejection_reason: null },
+      { id: "f0640000-0000-0000-0000-000000000402", staff_id: QA_ADDED, status: options.addedTimesheetStatus ?? "PENDING", revoked_reason: null, rejection_reason: null },
     ],
     audits: [] as Array<{ action: string; oldData: unknown; newData: unknown }>,
     settings: [] as Array<{ key: unknown; value: unknown }>,
@@ -96,6 +97,21 @@ function fakeDatabase(options: {
             return sessionId === QA_SESSION
               ? working.timesheets.filter((row) => row.staff_id === staffId).map((row) => ({ id: row.id, status: row.status }))
               : [];
+          }
+          if (query.startsWith("select id from public.timesheets")) {
+            const sessionId = String(values[0]);
+            const staffId = String(values[1]);
+            return sessionId === QA_SESSION
+              ? working.timesheets.filter((row) => row.staff_id === staffId).map((row) => ({ id: row.id }))
+              : [];
+          }
+          if (query.startsWith("insert into public.timesheets(session_id, staff_id, status)")) {
+            const sessionId = String(values[0]);
+            const staffId = String(values[1]);
+            if (working.timesheets.some((row) => row.staff_id === staffId)) return [];
+            const id = `f0640000-0000-0000-0000-${String(499 + working.timesheets.length).padStart(12, "0")}`;
+            working.timesheets.push({ id, staff_id: staffId, status: "PENDING", revoked_reason: null, rejection_reason: null });
+            return [{ id }];
           }
           if (query.startsWith("update public.timesheets") && query.includes("set status = 'revoked'")) {
             const id = String(values.at(-1));
@@ -168,17 +184,28 @@ Deno.test("reassigns a finalized session, preserves retained decisions, and reco
   const result = await store.updateAssignment(QA_SESSION, [QA_RETAINED, QA_ADDED], QA_ADMIN);
 
   assert(result.attendance_finalized, "the finalized session state should be reported");
-  assert(result.timesheets_revoked === 1 && result.timesheets_rejected === 1, "both linked timesheets should be reconciled");
+  assert(result.timesheets_revoked === 1 && result.timesheets_rejected === 0, "removed approved work should be reconciled while existing requests are preserved");
+  assert(result.timesheets_pending_created === 1, "a currently assigned teacher without a timesheet should receive one pending request");
   assert(fake.state.sessionStaff.length === 2, "only the requested teachers should remain assigned");
   assert(!fake.state.sessionStaff.some((row) => row.staff_id === QA_REMOVED), "the removed teacher should be unassigned");
   assert(fake.state.sessionStaff.find((row) => row.staff_id === QA_RETAINED)?.timesheet_eligible === false, "the retained decision should remain unchanged");
   assert(fake.state.sessionStaff.find((row) => row.staff_id === QA_ADDED)?.timesheet_eligible === false, "the added teacher should default to ineligible");
   assert(fake.state.timesheets.find((row) => row.staff_id === QA_REMOVED)?.status === "REVOKED", "approved work should be revoked");
-  assert(fake.state.timesheets.find((row) => row.staff_id === QA_ADDED)?.status === "REJECTED", "a pending request for a newly assigned teacher should be rejected");
+  assert(fake.state.timesheets.find((row) => row.staff_id === QA_ADDED)?.status === "PENDING", "an existing request for a newly assigned teacher should keep its state");
+  assert(fake.state.timesheets.some((row) => row.staff_id === QA_RETAINED && row.status === "PENDING"), "a retained assigned teacher without a timesheet should receive a pending request");
   assert(fake.state.audits.some((audit) => audit.action === "SESSION_TEACHERS_UPDATE"), "assignment changes should be audited");
   assert(fake.state.settings.some((setting) => setting.value === QA_SESSION), "trigger bypass should be scoped to the transaction session");
   assert(fake.state.rosterCount === 2, "the student roster should remain untouched");
   assert(fake.state.committed === 1 && fake.state.rolledBack === 0, "the changes should commit as one transaction");
+});
+
+Deno.test("preserves an existing revoked request when its teacher is assigned again", async () => {
+  const fake = fakeDatabase({ addedTimesheetStatus: "REVOKED" });
+  const store = createSessionTeachersStore(fake.database);
+  const result = await store.updateAssignment(QA_SESSION, [QA_RETAINED, QA_ADDED], QA_ADMIN);
+
+  assert(result.timesheets_pending_created === 1, "only the retained teacher without an existing row should receive a new request");
+  assert(fake.state.timesheets.find((row) => row.staff_id === QA_ADDED)?.status === "REVOKED", "a previous revoked status should remain unchanged");
 });
 
 Deno.test("rolls back assignment and timesheet changes when audit writing fails", async () => {
