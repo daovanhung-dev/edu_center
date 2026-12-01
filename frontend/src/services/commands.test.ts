@@ -289,6 +289,13 @@ describe('session room scheduling commands', () => {
       operation: 'apply', month_start: '2026-10-01', template: slots,
       range: 'REMAINING_DAYS', duplicate_action: 'OVERWRITE_SAFE',
     })
+
+    await previewMonthWeekTemplateAddition('2026-10-01', slots, 'REMAINING_DAYS', 'SKIP', 'BLOCK_DIFFERENT_SLOT')
+    expect(mockState.invokeFunction).toHaveBeenNthCalledWith(3, 'admin-month-week-template-addition', {
+      operation: 'preview', month_start: '2026-10-01', template: slots,
+      range: 'REMAINING_DAYS', duplicate_action: 'SKIP',
+      same_day_conflict_policy: 'BLOCK_DIFFERENT_SLOT',
+    })
   })
 
   it('uses the month-scoped Excel template, preview, and import RPCs', async () => {

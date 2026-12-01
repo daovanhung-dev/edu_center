@@ -277,6 +277,64 @@ export function getClassSchedulesForClasses(classIds: string[]) {
   return query(schedules.filter((row) => classIds.includes(row.class_id) && row.status === 'ACTIVE'))
 }
 export function getMySessions() { return query(sessions) }
+export function getSessionsForMonth(monthStart: string) {
+  const [year, month] = monthStart.split('-').map(Number)
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate()
+  const monthDates = Array.from({ length: daysInMonth }, (_, index) => {
+    const date = new Date(Date.UTC(year, month - 1, index + 1))
+    return { key: date.toISOString().slice(0, 10), weekday: date.getUTCDay() || 7 }
+  })
+  const mondays = monthDates.filter((date) => date.weekday === 1)
+  const tuesday = monthDates.find((date) => date.weekday === 2)
+  const rows = [
+    ...mondays.slice(0, 2).map((date, index) => ({
+      id: `qa-copy-monday-${index + 1}`,
+      class_id: 'qa-class-1',
+      recurrence_schedule_id: null,
+      recurrence_occurrence_date: null,
+      scheduled_start_at: `${date.key}T17:30:00+07:00`,
+      scheduled_end_at: `${date.key}T19:00:00+07:00`,
+      status: 'COMPLETED',
+      session_note: null,
+      room: 'QA-A1',
+      classes: classes[0],
+      class_schedules: schedules[0],
+      session_staff: [{ staff_id: 'qa-teacher-1', assignment_role: 'TEACHER', staff: teachers[0] }],
+      session_students: [],
+    })),
+    ...(tuesday ? [{
+      id: 'qa-copy-tuesday-once',
+      class_id: 'qa-class-2',
+      recurrence_schedule_id: null,
+      recurrence_occurrence_date: null,
+      scheduled_start_at: `${tuesday.key}T18:00:00+07:00`,
+      scheduled_end_at: `${tuesday.key}T19:30:00+07:00`,
+      status: 'COMPLETED',
+      session_note: null,
+      room: 'QA-B2',
+      classes: classes[1],
+      class_schedules: null,
+      session_staff: [{ staff_id: 'qa-teacher-2', assignment_role: 'TEACHER', staff: teachers[1] }],
+      session_students: [],
+    }] : []),
+    ...(mondays[2] ? [{
+      id: 'qa-copy-cancelled-hidden',
+      class_id: 'qa-class-1',
+      recurrence_schedule_id: null,
+      recurrence_occurrence_date: null,
+      scheduled_start_at: `${mondays[2].key}T17:30:00+07:00`,
+      scheduled_end_at: `${mondays[2].key}T19:00:00+07:00`,
+      status: 'CANCELLED',
+      session_note: null,
+      room: 'QA-A1',
+      classes: classes[0],
+      class_schedules: schedules[0],
+      session_staff: [{ staff_id: 'qa-teacher-1', assignment_role: 'TEACHER', staff: teachers[0] }],
+      session_students: [],
+    }] : []),
+  ]
+  return query(rows)
+}
 export async function getMonthlySummary(monthKey: string) {
   if (reviewState.mode === 'error') throw new Error('Lỗi mô phỏng QA. Hãy thử lại để kiểm tra trạng thái lỗi.')
   if (reviewState.mode === 'slow') await new Promise((resolve) => setTimeout(resolve, 1100))
@@ -995,7 +1053,7 @@ export async function replaceMonthWithWeekTemplate(monthStart: string, slots: an
     created_sessions: createdSessions,
   }
 }
-export async function previewMonthWeekTemplateAddition(monthStart: string, slots: any[], range: 'FULL_MONTH' | 'REMAINING_DAYS', duplicateAction: 'OVERWRITE_SAFE' | 'SKIP') {
+export async function previewMonthWeekTemplateAddition(monthStart: string, slots: any[], range: 'FULL_MONTH' | 'REMAINING_DAYS', duplicateAction: 'OVERWRITE_SAFE' | 'SKIP', sameDayConflictPolicy?: 'EXISTING' | 'BLOCK_DIFFERENT_SLOT') {
   await query(true)
   const month = monthStart.slice(0, 7)
   const [year, monthNumber] = month.split('-').map(Number)
@@ -1007,6 +1065,8 @@ export async function previewMonthWeekTemplateAddition(monthStart: string, slots
   let recurringDuplicates = 0
   let skippedDuplicates = 0
   let protectedDuplicates = 0
+  const blockers: Array<{ date: string; class_id: string; code: string; message: string }> = []
+  const matches: Array<{ date: string; class_id: string; action: 'BLOCKED'; reason: string }> = []
   for (let day = 1; day <= monthLength; day += 1) {
     const date = `${month}-${String(day).padStart(2, '0')}`
     const weekday = new Date(Date.UTC(year, monthNumber - 1, day)).getUTCDay() || 7
@@ -1027,6 +1087,16 @@ export async function previewMonthWeekTemplateAddition(monthStart: string, slots
         } else protectedDuplicates += 1
         continue
       }
+      if (sameDayConflictPolicy === 'BLOCK_DIFFERENT_SLOT'
+        && (sessions.some((item) => item.class_id === slot.class_id && item.scheduled_start_at.slice(0, 10) === date)
+          || schedules.some((schedule) => schedule.class_id === slot.class_id
+            && schedule.status === 'ACTIVE' && schedule.reviewed_at
+            && schedule.day_of_week === weekday
+            && (schedule.start_time.slice(0, 5) !== slot.start_time || schedule.end_time.slice(0, 5) !== slot.end_time)))) {
+        blockers.push({ date, class_id: slot.class_id, code: 'SAME_DAY_DIFFERENT_SLOT', message: 'Lớp đã có buổi hoặc lịch lặp khác giờ trong cùng ngày.' })
+        matches.push({ date, class_id: slot.class_id, action: 'BLOCKED', reason: 'SAME_DAY_DIFFERENT_SLOT' })
+        continue
+      }
       const recurring = schedules.some((schedule) => schedule.class_id === slot.class_id
         && schedule.status === 'ACTIVE' && schedule.day_of_week === weekday
         && schedule.start_time.slice(0, 5) === slot.start_time
@@ -1042,12 +1112,12 @@ export async function previewMonthWeekTemplateAddition(monthStart: string, slots
     month_start: monthStart, range, create_count: createCount, update_count: updateCount,
     overwriteable_duplicate_count: overwriteableDuplicates, recurring_duplicate_count: recurringDuplicates,
     skipped_duplicate_count: skippedDuplicates, protected_duplicate_count: protectedDuplicates,
-    blockers: [], matches: [],
+    blockers, matches,
   })
 }
-export async function addMonthWithWeekTemplate(monthStart: string, slots: any[], range: 'FULL_MONTH' | 'REMAINING_DAYS', duplicateAction: 'OVERWRITE_SAFE' | 'SKIP') {
+export async function addMonthWithWeekTemplate(monthStart: string, slots: any[], range: 'FULL_MONTH' | 'REMAINING_DAYS', duplicateAction: 'OVERWRITE_SAFE' | 'SKIP', sameDayConflictPolicy?: 'EXISTING' | 'BLOCK_DIFFERENT_SLOT') {
   await query(true)
-  const preview = await previewMonthWeekTemplateAddition(monthStart, slots, range, duplicateAction)
+  const preview = await previewMonthWeekTemplateAddition(monthStart, slots, range, duplicateAction, sameDayConflictPolicy)
   return {
     month_start: monthStart, range, created_sessions: preview.create_count,
     updated_sessions: preview.update_count, skipped_duplicates: preview.skipped_duplicate_count,

@@ -329,6 +329,21 @@ export async function getMySessions(): Promise<SessionRow[]> {
   }))
 }
 
+export async function getSessionsForMonth(monthStart: string): Promise<SessionRow[]> {
+  if (!/^\d{4}-\d{2}-01$/.test(monthStart)) {
+    throw new RangeError(`Invalid month start: ${monthStart}`)
+  }
+  const monthKey = monthStart.slice(0, 7)
+  const { startInclusive, endExclusive } = getMonthlySummaryMonthBounds(monthKey)
+  return loadPages<SessionRow>((from, to) => supabase.from('sessions')
+    .select('id,class_id,recurrence_schedule_id,recurrence_occurrence_date,scheduled_start_at,scheduled_end_at,status,session_note,lesson_youtube_url,room,schedule_override,classes(id,code,name,subjects(name),grades(name)),class_schedules(room),session_students(student_id,students(id,student_code,full_name)),session_staff(staff_id,assignment_role,staff!session_staff_staff_id_fkey(id,staff_code,full_name))')
+    .gte('scheduled_start_at', startInclusive)
+    .lt('scheduled_start_at', endExclusive)
+    .order('scheduled_start_at')
+    .order('id')
+    .range(from, to), 500)
+}
+
 type MonthlyActivitySource = {
   sessions: MonthlySummarySession[]
   memberships: MonthlySummaryMembership[]

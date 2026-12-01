@@ -6,7 +6,8 @@ export const MONTH_TEMPLATE_PLAN_SQL = String
   p_month_start date,
   p_template jsonb,
   p_range text,
-  p_duplicate_action text
+  p_duplicate_action text,
+  p_same_day_conflict_policy text
 )
 returns jsonb
 language plpgsql
@@ -62,10 +63,12 @@ begin
     raise exception 'FORBIDDEN';
   end if;
   if p_month_start is null or p_range is null or p_duplicate_action is null
+     or p_same_day_conflict_policy is null
      or date_trunc('month', p_month_start)::date <> p_month_start
      or coalesce(jsonb_typeof(p_template), '') <> 'array'
      or p_range not in ('FULL_MONTH', 'REMAINING_DAYS')
-     or p_duplicate_action not in ('OVERWRITE_SAFE', 'SKIP') then
+     or p_duplicate_action not in ('OVERWRITE_SAFE', 'SKIP')
+     or p_same_day_conflict_policy not in ('EXISTING', 'BLOCK_DIFFERENT_SLOT') then
     raise exception 'INVALID_INPUT';
   end if;
   if jsonb_array_length(p_template) = 0 then raise exception 'EMPTY_TEMPLATE'; end if;
@@ -174,6 +177,35 @@ begin
           'date', v_date, 'class_id', v_class_id, 'action', 'BLOCKED',
           'reason', 'MULTIPLE_EXACT_MATCHES'));
         continue;
+      end if;
+
+      if cardinality(v_exact_ids) = 0
+         and p_same_day_conflict_policy = 'BLOCK_DIFFERENT_SLOT' then
+        if exists (
+          select 1 from public.sessions s
+          where s.class_id = v_class_id
+            and s.scheduled_start_at >= (v_date::timestamp at time zone 'Asia/Ho_Chi_Minh')
+            and s.scheduled_start_at < ((v_date + 1)::timestamp at time zone 'Asia/Ho_Chi_Minh')
+        ) or (
+          v_start_at > now()
+          and not exists (select 1 from public.class_schedule_month_overrides o where o.month_start = p_month_start)
+          and exists (
+            select 1 from public.class_schedules cs
+            where cs.class_id = v_class_id
+              and cs.day_of_week = v_day
+              and cs.status = 'ACTIVE'
+              and cs.reviewed_at is not null
+              and (cs.start_time <> v_start_time or cs.end_time <> v_end_time)
+          )
+        ) then
+          v_blockers := v_blockers || jsonb_build_array(jsonb_build_object(
+            'date', v_date, 'class_id', v_class_id, 'code', 'SAME_DAY_DIFFERENT_SLOT',
+            'message', 'Lớp đã có buổi hoặc lịch lặp khác giờ trong cùng ngày. Hãy xử lý lịch đích trước khi sao chép.'));
+          v_matches := v_matches || jsonb_build_array(jsonb_build_object(
+            'date', v_date, 'class_id', v_class_id, 'action', 'BLOCKED',
+            'reason', 'SAME_DAY_DIFFERENT_SLOT'));
+          continue;
+        end if;
       end if;
 
       v_session_id := null;

@@ -249,6 +249,89 @@ if (!databaseUrl) {
         }),
         getStore: () => store,
       });
+      const differentTimeMondayTemplate = [{
+        day_of_week: 1,
+        class_id: fixture.classId,
+        start_time: "09:00",
+        end_time: "10:00",
+        room: "QA-EDGE-DIFFERENT-TIME",
+        staff_ids: [fixture.teacherTwo],
+      }];
+      const legacySameDayPreview = await invoke(handler, {
+        operation: "preview",
+        month_start: fixture.monthStart,
+        template: differentTimeMondayTemplate,
+        range: "FULL_MONTH",
+        duplicate_action: "SKIP",
+      });
+      assert(
+        legacySameDayPreview.response.status === 200 &&
+          legacySameDayPreview.body.data.blockers.length === 0,
+        "legacy policy should retain its existing same-day behavior",
+      );
+      const strictSameDayPreview = await invoke(handler, {
+        operation: "preview",
+        month_start: fixture.monthStart,
+        template: differentTimeMondayTemplate,
+        range: "FULL_MONTH",
+        duplicate_action: "SKIP",
+        same_day_conflict_policy: "BLOCK_DIFFERENT_SLOT",
+      });
+      assert(
+        strictSameDayPreview.response.status === 200 &&
+          strictSameDayPreview.body.data.blockers.some((blocker: { code: string }) =>
+            blocker.code === "SAME_DAY_DIFFERENT_SLOT"
+          ),
+        "strict policy should block a different time on a class date that already has a session",
+      );
+      const differentTimeFridayPreview = await invoke(handler, {
+        operation: "preview",
+        month_start: fixture.monthStart,
+        template: [{
+          day_of_week: 5,
+          class_id: fixture.classId,
+          start_time: "15:00",
+          end_time: "16:00",
+          room: "QA-EDGE-DIFFERENT-RECURRING-TIME",
+          staff_ids: [fixture.teacherTwo],
+        }],
+        range: "FULL_MONTH",
+        duplicate_action: "SKIP",
+        same_day_conflict_policy: "BLOCK_DIFFERENT_SLOT",
+      });
+      assert(
+        differentTimeFridayPreview.response.status === 200 &&
+          differentTimeFridayPreview.body.data.blockers.some((blocker: { code: string }) =>
+            blocker.code === "SAME_DAY_DIFFERENT_SLOT"
+          ),
+        "strict policy should also block a different time from an active same-day recurring schedule",
+      );
+      const beforeStrictBlock = await seedSql`
+        select count(*)::integer as count from public.sessions
+        where class_id = ${fixture.classId}::uuid
+      `;
+      const strictSameDayApply = await invoke(handler, {
+        operation: "apply",
+        month_start: fixture.monthStart,
+        template: differentTimeMondayTemplate,
+        range: "FULL_MONTH",
+        duplicate_action: "SKIP",
+        same_day_conflict_policy: "BLOCK_DIFFERENT_SLOT",
+      });
+      assert(
+        strictSameDayApply.response.status === 409 &&
+          strictSameDayApply.body.error.code === "TEMPLATE_ADDITION_BLOCKED",
+        "strict apply should reject the same-day conflict transactionally",
+      );
+      const afterStrictBlock = await seedSql`
+        select count(*)::integer as count from public.sessions
+        where class_id = ${fixture.classId}::uuid
+      `;
+      assert(
+        afterStrictBlock[0]?.count === beforeStrictBlock[0]?.count,
+        "strict same-day blocker must not create any partial sessions",
+      );
+
       const mondayTemplate = [{
         day_of_week: 1,
         class_id: fixture.classId,

@@ -115,6 +115,44 @@ Deno.test("previews and applies through the same Edge Function contract", async 
   );
 });
 
+Deno.test("keeps the legacy policy optional and forwards the strict same-day policy", async () => {
+  const received: TemplateInput[] = [];
+  const { deps } = dependencies({
+    getStore: () => ({
+      preview: async (value) => {
+        received.push(value);
+        return {
+          month_start: value.month_start,
+          range: value.range,
+          create_count: 0,
+          update_count: 0,
+          overwriteable_duplicate_count: 0,
+          recurring_duplicate_count: 0,
+          skipped_duplicate_count: 0,
+          protected_duplicate_count: 0,
+          blockers: [],
+          matches: [],
+        };
+      },
+      apply: async () => {
+        throw new Error("unused");
+      },
+    }),
+  });
+  const handler = createMonthTemplateAdditionHandler(deps);
+
+  const legacyResponse = await handler(request(input()));
+  const strictResponse = await handler(request({
+    ...input(),
+    same_day_conflict_policy: "BLOCK_DIFFERENT_SLOT",
+  }));
+
+  assert(legacyResponse.status === 200, "legacy requests without a policy remain valid");
+  assert(strictResponse.status === 200, "strict same-day policy should be accepted");
+  assert(received[0]?.same_day_conflict_policy === undefined, "legacy request should retain the default policy");
+  assert(received[1]?.same_day_conflict_policy === "BLOCK_DIFFERENT_SLOT", "strict policy should reach the store");
+});
+
 Deno.test("rejects inactive or non-admin callers before opening the database", async () => {
   const { calls, deps } = dependencies({
     getCaller: async () => ({
@@ -147,6 +185,19 @@ Deno.test("rejects malformed requests before opening the database", async () => 
     "non-month-start date should be rejected",
   );
   assert(calls.stores === 0, "invalid input must not create a database store");
+});
+
+Deno.test("rejects an unsupported same-day conflict policy before opening the database", async () => {
+  const { calls, deps } = dependencies();
+  const response = await createMonthTemplateAdditionHandler(deps)(
+    request({ ...input(), same_day_conflict_policy: "IGNORE_CONFLICTS" }),
+  );
+  const body = await response.json();
+  assert(
+    response.status === 400 && body.error.code === "INVALID_INPUT",
+    "unsupported same-day conflict policy should be rejected",
+  );
+  assert(calls.stores === 0, "invalid conflict policy must not create a database store");
 });
 
 Deno.test("returns a conflict response when the apply transaction is blocked", async () => {

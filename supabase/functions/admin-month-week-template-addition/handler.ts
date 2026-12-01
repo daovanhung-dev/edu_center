@@ -112,6 +112,11 @@ function isTemplateInput(value: unknown): value is TemplateInput {
     input.duplicate_action !== "OVERWRITE_SAFE" &&
     input.duplicate_action !== "SKIP"
   ) return false;
+  if (
+    input.same_day_conflict_policy !== undefined &&
+    input.same_day_conflict_policy !== "EXISTING" &&
+    input.same_day_conflict_policy !== "BLOCK_DIFFERENT_SLOT"
+  ) return false;
   return input.template.every((slot) => {
     if (!slot || typeof slot !== "object") return false;
     const startSeconds = typeof slot.start_time === "string"

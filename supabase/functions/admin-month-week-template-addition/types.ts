@@ -1,5 +1,6 @@
 export type TemplateRange = "FULL_MONTH" | "REMAINING_DAYS";
 export type DuplicateAction = "OVERWRITE_SAFE" | "SKIP";
+export type SameDayConflictPolicy = "EXISTING" | "BLOCK_DIFFERENT_SLOT";
 
 export interface TemplateSlot {
   day_of_week: number;
@@ -16,6 +17,7 @@ export interface TemplateInput {
   template: TemplateSlot[];
   range: TemplateRange;
   duplicate_action: DuplicateAction;
+  same_day_conflict_policy?: SameDayConflictPolicy;
 }
 
 export interface TemplateMatch {

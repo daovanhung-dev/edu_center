@@ -56,7 +56,8 @@ async function buildPlan(
       ${input.month_start}::date,
       ${templateJson}::jsonb,
       ${input.range},
-      ${input.duplicate_action}
+      ${input.duplicate_action},
+      ${input.same_day_conflict_policy ?? "EXISTING"}
     ) as plan
   `;
   if (!rows[0]?.plan || !Array.isArray(rows[0].plan.actions)) {

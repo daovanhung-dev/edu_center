@@ -63,7 +63,7 @@ vi.mock('./supabase', () => ({
 
 vi.mock('./edge-functions', () => ({ invokeFunction: mockState.invokeFunction }))
 
-import { getClassActiveRosterSize, getClassRosterForExport, getMonthlyFinanceSummary, getMonthlyLearningSummary, getMonthlySummary, getMyAttendance, getMySessions, getMyTimesheets, getParentFeedbackDetail, getParentFeedbackList, getSessionAttendanceSummaries, getSessionStudents, getStudentCurrentClasses, getStudentHistory, getStudentIntakeDuplicateIdentities, getStudentsCurrentClassSummaries, getTimesheets } from './data-queries'
+import { getClassActiveRosterSize, getClassRosterForExport, getMonthlyFinanceSummary, getMonthlyLearningSummary, getMonthlySummary, getMyAttendance, getMySessions, getMyTimesheets, getParentFeedbackDetail, getParentFeedbackList, getSessionsForMonth, getSessionAttendanceSummaries, getSessionStudents, getStudentCurrentClasses, getStudentHistory, getStudentIntakeDuplicateIdentities, getStudentsCurrentClassSummaries, getTimesheets } from './data-queries'
 
 const assignedStaffRelation = 'staff!session_staff_staff_id_fkey('
 
@@ -157,6 +157,43 @@ describe('session staff PostgREST relations', () => {
 
     const selection = mockState.selections.find((item) => item.table === 'sessions')
     expect(selection?.columns).toContain(assignedStaffRelation)
+  })
+})
+
+describe('previous month schedule source query', () => {
+  beforeEach(() => {
+    mockState.selections.length = 0
+    mockState.calls.length = 0
+    mockState.responses = {}
+    mockState.invokeFunction.mockReset().mockResolvedValue([])
+  })
+
+  it('reads every session in the HCMC month through paginated Data API queries', async () => {
+    mockState.responses.sessions = [{
+      id: 'qa-session-1',
+      class_id: 'qa-class-1',
+      scheduled_start_at: '2026-11-30T18:00:00+07:00',
+      scheduled_end_at: '2026-11-30T19:00:00+07:00',
+      status: 'COMPLETED',
+      session_staff: [],
+    }]
+
+    await expect(getSessionsForMonth('2026-11-01')).resolves.toHaveLength(1)
+
+    expect(mockState.selections.find((item) => item.table === 'sessions')?.columns)
+      .toContain('session_staff(staff_id,assignment_role,staff!session_staff_staff_id_fkey')
+    expect(mockState.calls.filter((call) => call.table === 'sessions' && call.method === 'gte'))
+      .toEqual([{ table: 'sessions', method: 'gte', args: ['scheduled_start_at', '2026-10-31T17:00:00.000Z'] }])
+    expect(mockState.calls.filter((call) => call.table === 'sessions' && call.method === 'lt'))
+      .toEqual([{ table: 'sessions', method: 'lt', args: ['scheduled_start_at', '2026-11-30T17:00:00.000Z'] }])
+    expect(mockState.calls.some((call) => call.method === 'range')).toBe(true)
+    expect(mockState.invokeFunction).not.toHaveBeenCalled()
+    expect(mockState.rpcCalls).toEqual([])
+  })
+
+  it('rejects a non-month-start date before querying', async () => {
+    await expect(getSessionsForMonth('2026-11-02')).rejects.toThrow('Invalid month start')
+    expect(mockState.selections).toEqual([])
   })
 })
 

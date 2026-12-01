@@ -13,6 +13,7 @@ const mockState = vi.hoisted(() => ({
   routerBack: vi.fn(),
   routerReplace: vi.fn(),
   getMySessions: vi.fn(),
+  getSessionsForMonth: vi.fn(),
   getRoomRentals: vi.fn(),
   getSessionAttendanceSummaries: vi.fn(),
   getSessionStudents: vi.fn(),
@@ -58,6 +59,7 @@ const mockState = vi.hoisted(() => ({
 
 vi.mock('@/services/data-queries', () => ({
   getMySessions: mockState.getMySessions,
+  getSessionsForMonth: mockState.getSessionsForMonth,
   getRoomRentals: mockState.getRoomRentals,
   getSessionAttendanceSummaries: mockState.getSessionAttendanceSummaries,
   getSessionStudents: mockState.getSessionStudents,
@@ -234,6 +236,7 @@ describe('AdminSessionsPage calendar', () => {
     mockState.routerBack.mockReset()
     mockState.routerReplace.mockReset().mockResolvedValue(undefined)
     mockState.getMySessions.mockReset().mockResolvedValue([])
+    mockState.getSessionsForMonth.mockReset().mockResolvedValue([])
     mockState.getRoomRentals.mockReset().mockResolvedValue([])
     mockState.getSessionAttendanceSummaries.mockReset().mockImplementation(async (sessionIds: string[]) => Object.fromEntries(sessionIds.map((id) => [id, { roster_count: 0, attendance_count: 0 }])))
     mockState.getSessionStudents.mockReset().mockResolvedValue([])
@@ -1603,6 +1606,52 @@ describe('AdminSessionsPage calendar', () => {
     ], 'REMAINING_DAYS', 'OVERWRITE_SAFE')
     expect(mockState.replaceMonthWithWeekTemplate).not.toHaveBeenCalled()
     expect(mockState.toastSuccess).toHaveBeenCalledWith('Đã thêm 3 buổi mới, cập nhật 1 buổi trùng, bỏ qua 0 buổi trùng và giữ nguyên 0 buổi có dữ liệu.')
+  })
+
+  it('copies actual previous-month sessions through a weekly review and strict preview before applying', async () => {
+    const mondayOne = makeSession('qa-copy-monday-1', 'Lớp Toán QA', '17:30', '19:30', '2026-10-05', ['qa-teacher-1'])
+    mondayOne.status = 'COMPLETED'
+    mondayOne.room = 'QA-A1'
+    const mondayTwo = makeSession('qa-copy-monday-2', 'Lớp Toán QA', '17:30', '19:30', '2026-10-12', ['qa-teacher-1'])
+    mondayTwo.status = 'COMPLETED'
+    mondayTwo.room = 'QA-A1'
+    const tuesdayOne = makeSession('qa-copy-tuesday-1', 'Lớp Toán QA', '18:00', '20:00', '2026-10-06', ['qa-teacher-1'])
+    tuesdayOne.status = 'COMPLETED'
+    tuesdayOne.room = 'QA-B2'
+    const cancelled = makeSession('qa-copy-cancelled', 'Lớp Toán QA', '17:30', '19:30', '2026-10-19', ['qa-teacher-1'])
+    cancelled.status = 'CANCELLED'
+    mockState.getSessionsForMonth.mockResolvedValue([mondayOne, mondayTwo, tuesdayOne, cancelled])
+    mockState.addMonthWithWeekTemplate.mockResolvedValue({
+      month_start: '2026-11-01', range: 'REMAINING_DAYS', created_sessions: 4,
+      updated_sessions: 0, skipped_duplicates: 1, protected_duplicates: 0,
+    })
+
+    const wrapper = mountPage()
+    await flushPromises()
+    await clickButtonWithText(wrapper, 'Sao chép lịch tháng trước')
+    await flushPromises()
+
+    expect(mockState.getSessionsForMonth).toHaveBeenCalledWith('2026-10-01')
+    expect(pageAndBodyText(wrapper)).toContain('Sao chép lịch tháng 10 năm 2026 sang tháng 11 năm 2026')
+    expect(findAllPageOrBody(wrapper, '.copy-source-calendar-event')).toHaveLength(3)
+    expect(pageAndBodyText(wrapper)).toContain('Biến thể một lần')
+    expect(pageAndBodyText(wrapper)).toContain('Lịch thực tế tháng trước · dạng tuần')
+
+    await clickButtonWithText(wrapper, 'Xem trước lịch')
+    await flushPromises()
+    expect(mockState.previewMonthWeekTemplateAddition).toHaveBeenCalledWith('2026-11-01', [
+      { day_of_week: 1, class_id: 'qa-class-1', start_time: '17:30', end_time: '19:30', room: 'QA-A1', staff_ids: ['qa-teacher-1'] },
+      { day_of_week: 2, class_id: 'qa-class-1', start_time: '18:00', end_time: '20:00', room: 'QA-B2', staff_ids: ['qa-teacher-1'] },
+    ], 'REMAINING_DAYS', 'SKIP', 'BLOCK_DIFFERENT_SLOT')
+    expect(pageAndBodyText(wrapper)).toContain('Xem trước sao chép lịch')
+
+    await clickButtonWithText(wrapper, 'Áp dụng lịch')
+    await flushPromises()
+    expect(mockState.addMonthWithWeekTemplate).toHaveBeenCalledWith('2026-11-01', [
+      { day_of_week: 1, class_id: 'qa-class-1', start_time: '17:30', end_time: '19:30', room: 'QA-A1', staff_ids: ['qa-teacher-1'] },
+      { day_of_week: 2, class_id: 'qa-class-1', start_time: '18:00', end_time: '20:00', room: 'QA-B2', staff_ids: ['qa-teacher-1'] },
+    ], 'REMAINING_DAYS', 'SKIP', 'BLOCK_DIFFERENT_SLOT')
+    expect(mockState.toastSuccess).toHaveBeenCalledWith(expect.stringContaining('Đã sao chép lịch từ tháng 10 năm 2026 sang tháng 11 năm 2026'))
   })
 
   it('returns to the editor and preserves the template when replacement fails', async () => {

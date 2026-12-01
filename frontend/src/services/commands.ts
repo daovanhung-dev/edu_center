@@ -633,6 +633,7 @@ export interface MonthWeekTemplateReplacementResult {
 
 export type MonthWeekTemplateAdditionRange = 'FULL_MONTH' | 'REMAINING_DAYS'
 export type MonthWeekTemplateDuplicateAction = 'OVERWRITE_SAFE' | 'SKIP'
+export type MonthWeekTemplateSameDayConflictPolicy = 'EXISTING' | 'BLOCK_DIFFERENT_SLOT'
 
 export interface MonthWeekTemplateAdditionMatch {
   date: string
@@ -755,20 +756,24 @@ export async function previewMonthWeekTemplateAddition(
   slots: MonthWeekTemplateSlot[],
   range: MonthWeekTemplateAdditionRange,
   duplicateAction: MonthWeekTemplateDuplicateAction,
+  sameDayConflictPolicy?: MonthWeekTemplateSameDayConflictPolicy,
 ): Promise<MonthWeekTemplateAdditionPreview> {
-  return invokeFunction<{
+  const input: {
     operation: 'preview'
     month_start: string
     template: MonthWeekTemplateSlot[]
     range: MonthWeekTemplateAdditionRange
     duplicate_action: MonthWeekTemplateDuplicateAction
-  }, MonthWeekTemplateAdditionPreview>('admin-month-week-template-addition', {
+    same_day_conflict_policy?: MonthWeekTemplateSameDayConflictPolicy
+  } = {
     operation: 'preview',
     month_start: monthStart,
     template: slots,
     range,
     duplicate_action: duplicateAction,
-  })
+  }
+  if (sameDayConflictPolicy) input.same_day_conflict_policy = sameDayConflictPolicy
+  return invokeFunction<typeof input, MonthWeekTemplateAdditionPreview>('admin-month-week-template-addition', input)
 }
 
 export async function addMonthWithWeekTemplate(
@@ -776,20 +781,24 @@ export async function addMonthWithWeekTemplate(
   slots: MonthWeekTemplateSlot[],
   range: MonthWeekTemplateAdditionRange,
   duplicateAction: MonthWeekTemplateDuplicateAction,
+  sameDayConflictPolicy?: MonthWeekTemplateSameDayConflictPolicy,
 ): Promise<MonthWeekTemplateAdditionResult> {
-  return invokeFunction<{
+  const input: {
     operation: 'apply'
     month_start: string
     template: MonthWeekTemplateSlot[]
     range: MonthWeekTemplateAdditionRange
     duplicate_action: MonthWeekTemplateDuplicateAction
-  }, MonthWeekTemplateAdditionResult>('admin-month-week-template-addition', {
+    same_day_conflict_policy?: MonthWeekTemplateSameDayConflictPolicy
+  } = {
     operation: 'apply',
     month_start: monthStart,
     template: slots,
     range,
     duplicate_action: duplicateAction,
-  })
+  }
+  if (sameDayConflictPolicy) input.same_day_conflict_policy = sameDayConflictPolicy
+  return invokeFunction<typeof input, MonthWeekTemplateAdditionResult>('admin-month-week-template-addition', input)
 }
 
 export async function updateSessionOccurrence(input: { session_id: string; start?: string; end?: string; cancel?: boolean; room?: string | null }) {

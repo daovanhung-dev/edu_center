@@ -42,6 +42,7 @@ import type {
   MonthWeekTemplateAdditionMatch,
   MonthWeekTemplateAdditionRange,
   MonthWeekTemplateDuplicateAction,
+  MonthWeekTemplateSameDayConflictPolicy,
   MonthWeekTemplateSlot,
 } from '@/services/commands'
 import {
@@ -54,6 +55,7 @@ import {
   getRoomRentals,
   getSessionAttendanceSummaries,
   getSessionStudents,
+  getSessionsForMonth,
   getStaff,
 } from '@/services/data-queries'
 import type { SessionStudentQueryRow } from '@/services/data-queries'
@@ -106,13 +108,18 @@ import {
 import type { AttendanceExcelPatchRow } from '@/modules/staff/session-attendance-excel'
 import { downloadSessionCommentsPng, toSessionCommentsImageRows } from '../utils/session-comments-image'
 import { downloadPendingAttendancePng } from '../utils/pending-attendance-image'
+import { buildPreviousMonthScheduleCopy, type PreviousMonthScheduleCopy, type PreviousMonthScheduleEvent } from '../utils/previous-month-schedule-copy'
 
 type ViewMode = 'month' | 'week' | 'list'
 type EventFilter = 'all' | 'sessions' | 'rentals'
 type CalendarEvent =
   | { kind: 'session'; id: string; startsAt: string; endsAt: string; session: SessionRow }
   | { kind: 'rental'; id: string; startsAt: string; endsAt: string; rental: RoomRental }
-type WeeklyTemplateSlotDraft = MonthWeekTemplateSlot & { client_id: string }
+type WeeklyTemplateSlotDraft = MonthWeekTemplateSlot & {
+  client_id: string
+  sourceOccurrenceCount?: number
+  sourceDates?: string[]
+}
 type WeeklyTemplateDayDraft = { day_of_week: number; slots: WeeklyTemplateSlotDraft[] }
 
 const weekdayLabels = ['Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy', 'Chủ nhật']
@@ -159,6 +166,8 @@ const selectedClassId = ref(typeof route.query.class_id === 'string' ? route.que
 const loading = ref(false)
 const scheduleLoading = ref(false)
 const sessionsLoaded = ref(false)
+const classesLoaded = ref(false)
+const teachersLoaded = ref(false)
 const roomRentalsLoaded = ref(false)
 const scheduleLoadErrors = ref<Record<string, boolean>>({})
 const errorMessage = ref('')
@@ -203,7 +212,7 @@ const templateEditorOpen = ref(false)
 const templatePreviewBusy = ref(false)
 const templateAdditionBusy = ref(false)
 const templateError = ref('')
-const templateOperation = ref<'replace' | 'add'>('replace')
+const templateOperation = ref<'replace' | 'add' | 'copy'>('replace')
 const templateAdditionRange = ref<MonthWeekTemplateAdditionRange>('FULL_MONTH')
 const templateAdditionDuplicateAction = ref<MonthWeekTemplateDuplicateAction>('SKIP')
 const templateAdditionPreview = ref<MonthWeekTemplateAdditionPreview | null>(null)
@@ -217,6 +226,11 @@ const excelScheduleSlots = ref<Array<MonthWeekScheduleSlot & { slot_id: string }
 const excelSchedulePreview = ref<MonthWeekScheduleImportPreview | null>(null)
 const excelSchedulePreviewBusy = ref(false)
 const weeklyTemplateDays = ref<WeeklyTemplateDayDraft[]>([])
+const copySourceSessions = ref<SessionRow[]>([])
+const copySourceSchedule = ref<PreviousMonthScheduleCopy | null>(null)
+const copySourceLoading = ref(false)
+const copySourceLoaded = ref(false)
+const copySourceError = ref('')
 const pendingTemplateMonthStart = ref('')
 const pendingTemplateSlots = ref<MonthWeekTemplateSlot[]>([])
 let weeklyTemplateSlotSequence = 0
@@ -239,6 +253,14 @@ const scheduleFormRoom = computed({ get: () => editingScheduleId.value ? editSch
 const teachers = computed(() => (selected.value?.session_staff || []).map((item) => item.staff?.full_name).filter(Boolean).join(', ') || 'Chưa phân công')
 const activeTeachers = computed(() => teachersList.value.filter((row) => row.status === 'ACTIVE'))
 const activeTemplateClasses = computed(() => classes.value.filter((row) => row.status === 'ACTIVE'))
+const templateTargetMonthStart = computed(() => templateOperation.value === 'copy'
+  ? pendingTemplateMonthStart.value
+  : displayedMonthStart.value)
+const copySourceCalendarEventsByDate = computed(() => (copySourceSchedule.value?.events || [])
+  .reduce<Record<string, PreviousMonthScheduleEvent[]>>((groups, event) => {
+    ;(groups[event.date] ||= []).push(event)
+    return groups
+  }, {}))
 const weeklyTemplateSlotCount = computed(() => weeklyTemplateDays.value.reduce((total, day) => total + day.slots.length, 0))
 const weeklyTemplateValidationError = computed(() => {
   const slots = weeklyTemplateDays.value.flatMap((day) => day.slots)
@@ -248,10 +270,17 @@ const weeklyTemplateValidationError = computed(() => {
   const teachersByClass = new Map<string, Set<string>>()
   for (const slot of slots) {
     if (!slot.class_id) return 'Hãy chọn lớp cho từng buổi.'
+    if (templateOperation.value === 'copy'
+      && !activeTemplateClasses.value.some((row) => row.id === slot.class_id)) {
+      return `${templateClassName(slot.class_id)} đã ngừng hoạt động; hãy chọn lớp đang hoạt động hoặc xóa buổi này.`
+    }
     if (!slot.start_time || !slot.end_time || slot.end_time <= slot.start_time) {
       return 'Giờ kết thúc phải sau giờ bắt đầu trong cùng ngày.'
     }
     if (!slot.staff_ids.length) return 'Mỗi buổi cần ít nhất một giáo viên.'
+    if (templateOperation.value === 'copy' && slot.staff_ids.some((teacherId) => !isActiveTemplateTeacher(teacherId))) {
+      return 'Mỗi buổi cần giáo viên đang hoạt động; hãy thay giáo viên đã ngừng hoạt động hoặc xóa buổi này.'
+    }
     if (slot.staff_ids.length > 5 || new Set(slot.staff_ids).size !== slot.staff_ids.length) {
       return 'Mỗi buổi cần từ 1 đến 5 giáo viên duy nhất.'
     }
@@ -261,7 +290,7 @@ const weeklyTemplateValidationError = computed(() => {
   }
   for (const [classId, selectedTeachers] of teachersByClass) {
     if (selectedTeachers.size > MAX_CLASS_TEACHERS) {
-      const classRow = activeTemplateClasses.value.find((row) => row.id === classId)
+      const classRow = classes.value.find((row) => row.id === classId)
       return `${classRow?.name || 'Lớp đã chọn'} có tối đa ${MAX_CLASS_TEACHERS} giáo viên được phân công.`
     }
   }
@@ -976,13 +1005,17 @@ async function load(): Promise<boolean> {
 
     if (classResult.status === 'fulfilled') {
       classes.value = classResult.value as ClassDetailRow[]
+      classesLoaded.value = true
     } else {
+      classesLoaded.value = false
       loadErrors.push(classResult.reason instanceof Error ? classResult.reason.message : 'Không thể tải danh sách lớp.')
     }
 
     if (staffResult.status === 'fulfilled') {
       teachersList.value = staffResult.value as any[]
+      teachersLoaded.value = true
     } else {
+      teachersLoaded.value = false
       loadErrors.push(staffResult.reason instanceof Error ? staffResult.reason.message : 'Không thể tải danh sách giáo viên.')
     }
 
@@ -1549,13 +1582,147 @@ function initializeWeeklyTemplate() {
 }
 
 function openWeeklyTemplate(operation: 'replace' | 'add' = 'replace') {
+  if (templateOperation.value === 'copy') weeklyTemplateDays.value = []
   initializeWeeklyTemplate()
   templateOperation.value = operation
+  copySourceSchedule.value = null
+  copySourceSessions.value = []
+  copySourceLoaded.value = false
+  copySourceError.value = ''
+  pendingTemplateMonthStart.value = displayedMonthStart.value
   templateAdditionRange.value = 'FULL_MONTH'
   templateAdditionDuplicateAction.value = 'SKIP'
   templateAdditionPreview.value = null
   templateError.value = ''
   templateEditorOpen.value = true
+}
+
+async function openPreviousMonthScheduleCopy() {
+  if (loading.value || !sessionsLoaded.value || !classesLoaded.value || !teachersLoaded.value) return
+
+  const targetMonthStart = displayedMonthStart.value
+  const sourceMonthStart = shiftCalendarMonth(targetMonthStart, -1)
+  templateOperation.value = 'copy'
+  pendingTemplateMonthStart.value = targetMonthStart
+  templateAdditionRange.value = 'REMAINING_DAYS'
+  templateAdditionDuplicateAction.value = 'SKIP'
+  templateAdditionPreview.value = null
+  templateError.value = ''
+  weeklyTemplateDays.value = weekdayLabels.map((_, index) => ({ day_of_week: index + 1, slots: [] }))
+  copySourceSchedule.value = null
+  copySourceSessions.value = []
+  copySourceLoaded.value = false
+  copySourceError.value = ''
+  copySourceLoading.value = true
+  templateEditorOpen.value = true
+
+  try {
+    const sourceSessions = await getSessionsForMonth(sourceMonthStart)
+    const source = buildPreviousMonthScheduleCopy(sourceSessions, sourceMonthStart)
+    copySourceSessions.value = sourceSessions
+    copySourceSchedule.value = source
+    copySourceLoaded.value = true
+    for (const pattern of source.patterns) {
+      weeklyTemplateSlotSequence += 1
+      weeklyTemplateDays.value[pattern.slot.day_of_week - 1]?.slots.push({
+        ...pattern.slot,
+        staff_ids: [...pattern.slot.staff_ids],
+        client_id: `weekly-template-slot-${weeklyTemplateSlotSequence}`,
+        sourceOccurrenceCount: pattern.occurrence_count,
+        sourceDates: [...pattern.dates],
+      })
+    }
+  } catch (error) {
+    copySourceError.value = userErrorMessage(error, 'Không thể tải lịch tháng trước.')
+  } finally {
+    copySourceLoading.value = false
+  }
+}
+
+async function retryPreviousMonthScheduleCopy() {
+  const targetMonthStart = pendingTemplateMonthStart.value || displayedMonthStart.value
+  const sourceMonthStart = shiftCalendarMonth(targetMonthStart, -1)
+  copySourceLoading.value = true
+  copySourceError.value = ''
+  try {
+    const sourceSessions = await getSessionsForMonth(sourceMonthStart)
+    const source = buildPreviousMonthScheduleCopy(sourceSessions, sourceMonthStart)
+    copySourceSessions.value = sourceSessions
+    copySourceSchedule.value = source
+    copySourceLoaded.value = true
+    weeklyTemplateDays.value = weekdayLabels.map((_, index) => ({ day_of_week: index + 1, slots: [] }))
+    for (const pattern of source.patterns) {
+      weeklyTemplateSlotSequence += 1
+      weeklyTemplateDays.value[pattern.slot.day_of_week - 1]?.slots.push({
+        ...pattern.slot,
+        staff_ids: [...pattern.slot.staff_ids],
+        client_id: `weekly-template-slot-${weeklyTemplateSlotSequence}`,
+        sourceOccurrenceCount: pattern.occurrence_count,
+        sourceDates: [...pattern.dates],
+      })
+    }
+  } catch (error) {
+    copySourceLoaded.value = false
+    copySourceError.value = userErrorMessage(error, 'Không thể tải lịch tháng trước.')
+  } finally {
+    copySourceLoading.value = false
+  }
+}
+
+function isActiveTemplateTeacher(teacherId: string): boolean {
+  return teachersList.value.some((teacher) => teacher.id === teacherId
+    && teacher.status === 'ACTIVE'
+    && (!teacher.staff_type || teacher.staff_type === 'TEACHER'))
+}
+
+function templateTeachersForSlot(slot: WeeklyTemplateSlotDraft) {
+  if (templateOperation.value !== 'copy') return activeTeachers.value
+
+  const options = new Map<string, { id: string; full_name: string; staff_code?: string | null }>()
+  for (const teacher of activeTeachers.value) {
+    if (isActiveTemplateTeacher(teacher.id)) options.set(teacher.id, teacher)
+  }
+  for (const session of copySourceSessions.value) {
+    for (const assignment of session.session_staff || []) {
+      if (!slot.staff_ids.includes(assignment.staff_id) || options.has(assignment.staff_id)) continue
+      options.set(assignment.staff_id, {
+        id: assignment.staff_id,
+        full_name: assignment.staff?.full_name || 'Giáo viên không còn khả dụng',
+        staff_code: assignment.staff?.staff_code,
+      })
+    }
+  }
+  for (const teacherId of slot.staff_ids) {
+    if (!options.has(teacherId)) {
+      options.set(teacherId, { id: teacherId, full_name: 'Giáo viên không còn khả dụng' })
+    }
+  }
+  return [...options.values()]
+}
+
+function templateTeacherDisabledIds(slot: WeeklyTemplateSlotDraft): string[] {
+  if (templateOperation.value !== 'copy') return []
+  return templateTeachersForSlot(slot).filter((teacher) => !isActiveTemplateTeacher(teacher.id)).map((teacher) => teacher.id)
+}
+
+function updateWeeklyTemplateTeachers(slot: WeeklyTemplateSlotDraft, value: string | string[]) {
+  slot.staff_ids = Array.isArray(value) ? value : value ? [value] : []
+  invalidateTemplateAdditionPreview()
+}
+
+function templateClassName(classId: string): string {
+  return classes.value.find((row) => row.id === classId)?.name || 'Lớp đã ngừng hoạt động'
+}
+
+function templateClassOptions(): ClassDetailRow[] {
+  return templateOperation.value === 'copy' ? classes.value : activeTemplateClasses.value
+}
+
+function copySourceEventStatusLabel(status: SessionRow['status']): string {
+  if (status === 'SCHEDULED') return 'Đã lên lịch'
+  if (status === 'IN_PROGRESS') return 'Đang diễn ra'
+  if (status === 'COMPLETED') return 'Đã hoàn tất'
+  return 'Đã hủy'
 }
 
 async function downloadMonthScheduleWorkbook() {
@@ -1800,21 +1967,34 @@ async function previewAndConfirmMonthTemplate() {
 
 async function requestMonthTemplateAdditionPreview() {
   if (templatePreviewBusy.value) return
+  if (templateOperation.value === 'copy' && (!copySourceLoaded.value || copySourceLoading.value || copySourceError.value)) {
+    templateError.value = copySourceError.value || 'Hãy tải thành công lịch tháng trước trước khi xem trước.'
+    return
+  }
   templateError.value = weeklyTemplateValidationError.value
   if (templateError.value) return
 
   templatePreviewBusy.value = true
   try {
-    templateAdditionPreview.value = await previewMonthWeekTemplateAddition(
-      displayedMonthStart.value,
+    const targetMonthStart = templateTargetMonthStart.value
+    const conflictPolicy: MonthWeekTemplateSameDayConflictPolicy | undefined = templateOperation.value === 'copy'
+      ? 'BLOCK_DIFFERENT_SLOT'
+      : undefined
+    const previewInput = [
+      targetMonthStart,
       templatePayload(),
       templateAdditionRange.value,
       templateAdditionDuplicateAction.value,
-    )
-    pendingTemplateMonthStart.value = displayedMonthStart.value
+    ] as const
+    templateAdditionPreview.value = conflictPolicy
+      ? await previewMonthWeekTemplateAddition(...previewInput, conflictPolicy)
+      : await previewMonthWeekTemplateAddition(...previewInput)
+    pendingTemplateMonthStart.value = targetMonthStart
     pendingTemplateSlots.value = templatePayload()
   } catch (error) {
-    templateError.value = userErrorMessage(error, 'Không thể xem trước phạm vi thêm lịch mẫu.')
+    templateError.value = userErrorMessage(error, templateOperation.value === 'copy'
+      ? 'Không thể xem trước lịch sao chép.'
+      : 'Không thể xem trước phạm vi thêm lịch mẫu.')
     templateAdditionPreview.value = null
   } finally {
     templatePreviewBusy.value = false
@@ -1835,18 +2015,27 @@ async function addMonthTemplateNow() {
   templateError.value = ''
   templateAdditionBusy.value = true
   try {
-    const result = await addMonthWithWeekTemplate(
+    const conflictPolicy: MonthWeekTemplateSameDayConflictPolicy | undefined = templateOperation.value === 'copy'
+      ? 'BLOCK_DIFFERENT_SLOT'
+      : undefined
+    const applyInput = [
       monthStart,
       pendingTemplateSlots.value,
       templateAdditionRange.value,
       templateAdditionDuplicateAction.value,
-    )
+    ] as const
+    const result = conflictPolicy
+      ? await addMonthWithWeekTemplate(...applyInput, conflictPolicy)
+      : await addMonthWithWeekTemplate(...applyInput)
     templateEditorOpen.value = false
     templateAdditionPreview.value = null
     pendingTemplateSlots.value = []
     weeklyTemplateDays.value = []
+    if (templateOperation.value === 'copy') calendarAnchorDate.value = monthStart
     const refreshed = await load()
-    const summary = `Đã thêm ${result.created_sessions} buổi mới, cập nhật ${result.updated_sessions} buổi trùng, bỏ qua ${result.skipped_duplicates} buổi trùng và giữ nguyên ${result.protected_duplicates} buổi có dữ liệu.`
+    const summary = templateOperation.value === 'copy'
+      ? `Đã sao chép lịch từ ${formatBusinessMonth(copySourceSchedule.value?.source_month_start || shiftCalendarMonth(monthStart, -1))} sang ${formatBusinessMonth(monthStart)}: tạo ${result.created_sessions} buổi, bỏ qua ${result.skipped_duplicates} buổi trùng và giữ nguyên ${result.protected_duplicates} buổi cần bảo toàn.`
+      : `Đã thêm ${result.created_sessions} buổi mới, cập nhật ${result.updated_sessions} buổi trùng, bỏ qua ${result.skipped_duplicates} buổi trùng và giữ nguyên ${result.protected_duplicates} buổi có dữ liệu.`
     if (!refreshed) {
       errorMessage.value = `${summary} Chưa tải lại được lịch; hãy nhấn “Làm mới”.`
       toast.info(summary)
@@ -1860,7 +2049,9 @@ async function addMonthTemplateNow() {
     if (code === 'TEMPLATE_ADDITION_BLOCKED' || message.includes('TEMPLATE_ADDITION_BLOCKED')) {
       await requestMonthTemplateAdditionPreview()
       if (templateAdditionPreview.value && !templateAdditionPreview.value.blockers.length) {
-        templateError.value = 'Dữ liệu lịch vừa thay đổi. Preview đã được cập nhật; hãy kiểm tra lại trước khi thêm.'
+        templateError.value = templateOperation.value === 'copy'
+          ? 'Lịch vừa thay đổi. Preview đã được cập nhật; hãy kiểm tra lại trước khi áp dụng.'
+          : 'Dữ liệu lịch vừa thay đổi. Preview đã được cập nhật; hãy kiểm tra lại trước khi thêm.'
       }
     } else {
       templateError.value = userErrorMessage(error, 'Không thể thêm lịch mẫu. Các buổi hiện có vẫn được giữ nguyên.')
@@ -1895,7 +2086,9 @@ function templateAdditionMatchDescription(match: MonthWeekTemplateAdditionMatch)
   if (match.action === 'BLOCKED') {
     return match.reason === 'MULTIPLE_EXACT_MATCHES'
       ? 'Có nhiều buổi trùng chính xác; cần xử lý dữ liệu trùng trước.'
-      : 'Có nhiều lịch lặp giống nhau; cần xử lý trước khi thêm.'
+      : match.reason === 'SAME_DAY_DIFFERENT_SLOT'
+        ? 'Lớp đã có một buổi hoặc lịch lặp khác giờ trong ngày này.'
+        : 'Có nhiều lịch lặp giống nhau; cần xử lý trước khi thêm.'
   }
   if (match.action === 'CREATE' && match.reason === 'RECURRING_PATTERN_EXISTS') {
     return 'Trùng khung lịch lặp · sẽ tạo riêng buổi tháng này, không sửa lịch lặp gốc.'
@@ -2662,6 +2855,7 @@ watch(sessionFormIsBackdated, (isBackdated) => {
       <button class="btn btn-primary" @click="scheduleEditorOpen = !scheduleEditorOpen">Chỉnh sửa lịch</button>
       <button class="btn btn-outline-primary" :disabled="loading" @click="openWeeklyTemplate('replace')">Tạo lịch mẫu</button>
       <button class="btn btn-outline-primary" :disabled="loading" @click="openWeeklyTemplate('add')">Thêm lịch mẫu</button>
+      <button class="btn btn-outline-primary" :disabled="loading || !sessionsLoaded || !classesLoaded || !teachersLoaded" @click="openPreviousMonthScheduleCopy">Sao chép lịch tháng trước</button>
       <button class="btn btn-outline-primary" :disabled="loading" @click="downloadMonthScheduleWorkbook">Tải mẫu Excel</button>
       <button class="btn btn-outline-primary" :disabled="loading" @click="openExcelScheduleImport">Nhập lịch Excel</button>
       <button class="btn btn-outline-danger" :disabled="loading || deletePreviewBusy" :aria-busy="deletePreviewBusy || undefined" @click="previewAndConfirmDeleteMonthSessions">
@@ -2781,24 +2975,33 @@ watch(sessionFormIsBackdated, (isBackdated) => {
 
   <FormModal
     v-model="templateEditorOpen"
-    :title="`${templateOperation === 'add' ? 'Thêm lịch mẫu' : 'Tạo lịch mẫu'} cho ${formatBusinessMonth(displayedMonthStart)}`"
-    :description="templateOperation === 'add'
-      ? 'Nhập các buổi theo thứ để bổ sung vào tháng đang xem. Buổi hiện có được giữ nguyên, trừ buổi trùng đủ điều kiện mà bạn chọn cập nhật.'
-      : 'Nhập các buổi theo thứ. Khi lưu, toàn bộ buổi trong tháng của mọi lớp sẽ bị xóa và tạo lại theo mẫu này, kể cả ngày đã qua.'"
+    :title="templateOperation === 'copy'
+      ? `Sao chép lịch ${formatBusinessMonth(copySourceSchedule?.source_month_start || shiftCalendarMonth(templateTargetMonthStart, -1))} sang ${formatBusinessMonth(templateTargetMonthStart)}`
+      : `${templateOperation === 'add' ? 'Thêm lịch mẫu' : 'Tạo lịch mẫu'} cho ${formatBusinessMonth(templateTargetMonthStart)}`"
+    :description="templateOperation === 'copy'
+      ? 'Xem lịch buổi thực tế tháng trước theo tuần, rà soát từng biến thể rồi xem trước trước khi áp dụng.'
+      : templateOperation === 'add'
+        ? 'Nhập các buổi theo thứ để bổ sung vào tháng đang xem. Buổi hiện có được giữ nguyên, trừ buổi trùng đủ điều kiện mà bạn chọn cập nhật.'
+        : 'Nhập các buổi theo thứ. Khi lưu, toàn bộ buổi trong tháng của mọi lớp sẽ bị xóa và tạo lại theo mẫu này, kể cả ngày đã qua.'"
     size="xl"
-    :busy="templatePreviewBusy || templateAdditionBusy"
-    :submit-disabled="Boolean(weeklyTemplateValidationError) || !activeTemplateClasses.length || (templateOperation === 'add' && Boolean(templateAdditionPreview?.blockers.length))"
-    :submit-label="templateOperation === 'add'
-      ? (templateAdditionPreview ? 'Thêm lịch' : 'Xem trước lịch')
-      : 'Xem phạm vi thay lịch'"
-    :submitting-label="templateAdditionBusy ? 'Đang thêm…' : 'Đang kiểm tra…'"
+    :busy="templatePreviewBusy || templateAdditionBusy || copySourceLoading"
+    :submit-disabled="Boolean(weeklyTemplateValidationError) || (templateOperation !== 'copy' && !activeTemplateClasses.length) || (templateOperation === 'copy' && (!copySourceLoaded || copySourceLoading || Boolean(copySourceError))) || (templateOperation !== 'replace' && Boolean(templateAdditionPreview?.blockers.length))"
+    :submit-label="templateOperation === 'copy'
+      ? (templateAdditionPreview ? 'Áp dụng lịch' : 'Xem trước lịch')
+      : templateOperation === 'add'
+        ? (templateAdditionPreview ? 'Thêm lịch' : 'Xem trước lịch')
+        : 'Xem phạm vi thay lịch'"
+    :submitting-label="templateAdditionBusy ? 'Đang áp dụng…' : copySourceLoading ? 'Đang tải lịch nguồn…' : 'Đang kiểm tra…'"
     @submit="submitWeeklyTemplate"
     @cancel="templateEditorOpen = false"
   >
+    <div v-if="templateOperation === 'copy'" class="alert alert-info" role="note">
+      Lịch nguồn: {{ formatBusinessMonth(copySourceSchedule?.source_month_start || shiftCalendarMonth(templateTargetMonthStart, -1)) }} · tháng áp dụng: {{ formatBusinessMonth(templateTargetMonthStart) }}. Mọi lớp được xét, không phụ thuộc bộ lọc. Mỗi biến thể sẽ áp dụng cho tất cả ngày cùng thứ trong tháng đích; lịch đích được giữ nguyên, buổi trùng chính xác sẽ bỏ qua. Chỉ tạo buổi từ hôm nay trở đi.
+    </div>
     <div v-if="templateOperation === 'replace'" class="alert alert-warning" role="note">
       Phạm vi áp dụng là toàn trung tâm, không phụ thuộc bộ lọc lớp. Mỗi buổi mới dùng danh sách thành viên có hiệu lực vào ngày học.
     </div>
-    <template v-else>
+    <template v-else-if="templateOperation === 'add'">
       <fieldset class="mb-3">
         <legend class="form-label">Khoảng ngày áp dụng</legend>
         <div class="form-check">
@@ -2814,14 +3017,59 @@ watch(sessionFormIsBackdated, (isBackdated) => {
         Mỗi dòng chọn lớp riêng; bộ lọc lớp không giới hạn phạm vi. Lịch cũ và lịch lặp của các tháng khác được giữ nguyên.
       </div>
     </template>
-    <div v-if="!activeTemplateClasses.length" class="alert alert-danger" role="alert">
+    <div v-if="templateOperation === 'copy' && copySourceLoading" class="text-center text-secondary py-3" role="status">
+      <span class="app-button__spinner me-2" aria-hidden="true"></span>Đang tải lịch nguồn theo tháng…
+    </div>
+    <div v-if="templateOperation === 'copy' && copySourceError" class="alert alert-danger" role="alert">
+      {{ copySourceError }} <button type="button" class="btn btn-sm btn-outline-danger ms-2" :disabled="copySourceLoading" @click="retryPreviousMonthScheduleCopy">Tải lại lịch nguồn</button>
+    </div>
+    <section v-if="templateOperation === 'copy' && copySourceLoaded && copySourceSchedule" class="copy-source-section" aria-labelledby="copy-source-calendar-title">
+      <div class="copy-source-section__heading">
+        <div>
+          <h3 id="copy-source-calendar-title" class="h6 mb-1">Lịch thực tế tháng trước · dạng tuần</h3>
+          <p class="small text-secondary mb-0">Các buổi đã hủy được ẩn. Lịch này chỉ để đối chiếu; thao tác lưu chỉ tạo buổi trong tháng đích.</p>
+        </div>
+        <span class="badge text-bg-light">{{ copySourceSchedule.events.length }} buổi</span>
+      </div>
+      <div v-if="copySourceSchedule.unsupported_overnight_count" class="alert alert-warning py-2 mt-3 mb-0" role="status">
+        Có {{ copySourceSchedule.unsupported_overnight_count }} buổi qua ngày. Buổi vẫn hiện trong lịch nguồn nhưng không tự đưa vào mẫu vì không thể biểu diễn an toàn bằng khung giờ cùng ngày.
+      </div>
+      <div v-if="!copySourceSchedule.events.length" class="alert alert-secondary mt-3 mb-0" role="status">
+        Tháng nguồn không có buổi chưa hủy để sao chép.
+      </div>
+      <div class="copy-source-calendar-scroll mt-3">
+        <div class="copy-source-calendar-weekdays" aria-hidden="true">
+          <span v-for="label in weekdayLabels" :key="label">{{ label }}</span>
+        </div>
+        <div class="copy-source-calendar-grid" data-testid="copy-source-calendar">
+          <section
+            v-for="dateKey in copySourceSchedule.calendar_dates"
+            :key="dateKey"
+            class="copy-source-calendar-day"
+            :class="{ 'copy-source-calendar-day--outside': dateKey.slice(0, 7) !== copySourceSchedule.source_month_start.slice(0, 7) }"
+            :aria-label="formatBusinessDate(dateKey)"
+          >
+            <div class="copy-source-calendar-day__heading"><strong>{{ Number(dateKey.slice(-2)) }}</strong></div>
+            <div class="copy-source-calendar-day__events">
+              <article v-for="event in copySourceCalendarEventsByDate[dateKey] || []" :key="event.id" class="copy-source-calendar-event" :title="`${event.class_name} · ${event.teacher_names.join(', ') || 'Chưa phân công'}`">
+                <strong>{{ event.start_time }}–{{ event.end_time }}</strong>
+                <span>{{ event.class_name }}</span>
+                <small>{{ event.room ? `Phòng ${event.room}` : 'Chưa xếp phòng' }} · {{ copySourceEventStatusLabel(event.status) }}</small>
+                <small v-if="event.overnight" class="text-warning-emphasis">Qua ngày · không tự sao chép</small>
+              </article>
+            </div>
+          </section>
+        </div>
+      </div>
+    </section>
+    <div v-if="!activeTemplateClasses.length && templateOperation !== 'copy'" class="alert alert-danger" role="alert">
       Không có lớp đang hoạt động để đưa vào mẫu lịch.
     </div>
     <div class="weekly-template-days" @input="invalidateTemplateAdditionPreview" @change="invalidateTemplateAdditionPreview">
       <section v-for="day in weeklyTemplateDays" :key="day.day_of_week" class="weekly-template-day" :aria-labelledby="`weekly-template-day-${day.day_of_week}`">
         <div class="weekly-template-day__heading">
           <h3 :id="`weekly-template-day-${day.day_of_week}`" class="h6 mb-0">{{ weekdayLabels[day.day_of_week - 1] }}</h3>
-          <button class="btn btn-sm btn-outline-primary" type="button" :disabled="weeklyTemplateSlotCount >= 100" @click="addWeeklyTemplateSlot(day)">Thêm buổi</button>
+          <button class="btn btn-sm btn-outline-primary" type="button" :disabled="weeklyTemplateSlotCount >= 100 || (templateOperation === 'copy' && !copySourceLoaded)" @click="addWeeklyTemplateSlot(day)">Thêm buổi</button>
         </div>
         <p v-if="!day.slots.length" class="small text-secondary mb-0">Chưa có buổi mẫu cho ngày này.</p>
         <div v-for="(slot, slotIndex) in day.slots" :key="slot.client_id" class="weekly-template-slot">
@@ -2834,12 +3082,20 @@ watch(sessionFormIsBackdated, (isBackdated) => {
               @click="removeWeeklyTemplateSlot(day, slot.client_id)"
             >Xóa buổi</button>
           </div>
+          <p v-if="templateOperation === 'copy' && slot.sourceOccurrenceCount" class="small text-secondary mb-2">
+            Nguồn: {{ slot.sourceOccurrenceCount }} buổi trong {{ slot.sourceDates?.length || 0 }} ngày
+            <span v-if="slot.sourceDates?.length === 1" class="badge text-bg-warning ms-1">Biến thể một lần</span>
+            <span v-if="slot.sourceDates?.length"> · {{ slot.sourceDates.map(formatBusinessDate).join(', ') }}</span>
+          </p>
+          <span v-else-if="templateOperation === 'copy'" class="badge text-bg-light mb-2">Thêm thủ công</span>
           <div class="row g-3">
             <AppField :id="`weekly-template-class-${slot.client_id}`" class="col-md-6" label="Lớp" required>
               <template #default="field">
                 <select :id="field.id" v-model="slot.class_id" class="form-select" required>
                   <option value="">Chọn lớp</option>
-                  <option v-for="classRow in activeTemplateClasses" :key="classRow.id" :value="classRow.id">{{ classRow.name }}</option>
+                  <option v-for="classRow in templateClassOptions()" :key="classRow.id" :value="classRow.id" :disabled="templateOperation === 'copy' && classRow.status !== 'ACTIVE'">
+                    {{ classRow.name }}{{ templateOperation === 'copy' && classRow.status !== 'ACTIVE' ? ` · ${classStatusLabel(classRow.status)}` : '' }}
+                  </option>
                 </select>
               </template>
             </AppField>
@@ -2856,22 +3112,26 @@ watch(sessionFormIsBackdated, (isBackdated) => {
               <TeacherPicker
                 :id="`weekly-template-teachers-${slot.client_id}`"
                 :model-value="slot.staff_ids"
-                :teachers="activeTeachers"
+                :teachers="templateTeachersForSlot(slot)"
+                :disabled-ids="templateTeacherDisabledIds(slot)"
                 multiple
                 label="Giáo viên"
                 placeholder="Tìm và chọn giáo viên"
-                @update:model-value="slot.staff_ids = Array.isArray($event) ? $event : ($event ? [$event] : [])"
+                @update:model-value="updateWeeklyTemplateTeachers(slot, $event)"
               />
             </div>
           </div>
         </div>
       </section>
     </div>
-    <template v-if="templateOperation === 'add' && templateAdditionPreview">
+    <template v-if="templateOperation !== 'replace' && templateAdditionPreview">
       <div class="card mt-3" aria-live="polite" data-testid="month-template-addition-preview">
         <div class="card-body">
-          <h3 class="h6">Phạm vi thêm lịch</h3>
-          <p class="mb-2">
+          <h3 class="h6">{{ templateOperation === 'copy' ? 'Xem trước sao chép lịch' : 'Phạm vi thêm lịch' }}</h3>
+          <p v-if="templateOperation === 'copy'" class="mb-2">
+            Sẽ tạo {{ templateAdditionPreview.create_count }} buổi trong phần còn lại của tháng; bỏ qua {{ templateAdditionPreview.skipped_duplicate_count }} buổi trùng và giữ nguyên {{ templateAdditionPreview.protected_duplicate_count }} buổi đã có dữ liệu.
+          </p>
+          <p v-else class="mb-2">
             Sẽ tạo {{ templateAdditionPreview.create_count }} buổi mới; cập nhật {{ templateAdditionPreview.update_count }} buổi; bỏ qua {{ templateAdditionPreview.skipped_duplicate_count }} buổi trùng; giữ nguyên {{ templateAdditionPreview.protected_duplicate_count }} buổi cần bảo toàn.
           </p>
           <p v-if="templateAdditionPreview.overwriteable_duplicate_count || templateAdditionPreview.protected_duplicate_count" class="small text-secondary mb-2">
@@ -2888,7 +3148,7 @@ watch(sessionFormIsBackdated, (isBackdated) => {
               </li>
             </ul>
           </div>
-          <fieldset v-if="templateAdditionPreview.overwriteable_duplicate_count || templateAdditionPreview.recurring_duplicate_count" class="mb-0">
+          <fieldset v-if="templateOperation === 'add' && (templateAdditionPreview.overwriteable_duplicate_count || templateAdditionPreview.recurring_duplicate_count)" class="mb-0">
             <legend class="form-label">Cách xử lý các buổi trùng</legend>
             <div class="form-check">
               <input id="template-add-overwrite" v-model="templateAdditionDuplicateAction" class="form-check-input" type="radio" name="template-add-duplicate-action" value="OVERWRITE_SAFE" @change="refreshMonthTemplateAdditionPreview" />
@@ -3565,6 +3825,89 @@ watch(sessionFormIsBackdated, (isBackdated) => {
 .weekly-template-days {
   display: grid;
   gap: 0.85rem;
+}
+
+.copy-source-section {
+  margin-bottom: 1.25rem;
+  padding: 1rem;
+  border: 1px solid var(--bs-border-color);
+  border-radius: 0.7rem;
+  background: var(--bs-body-bg);
+}
+
+.copy-source-section__heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.copy-source-calendar-scroll {
+  overflow-x: auto;
+  padding-bottom: 0.25rem;
+}
+
+.copy-source-calendar-weekdays,
+.copy-source-calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(112px, 1fr));
+  min-width: 784px;
+}
+
+.copy-source-calendar-weekdays span {
+  padding: 0.5rem 0.35rem;
+  color: var(--bs-secondary-color);
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.copy-source-calendar-day {
+  min-height: 8rem;
+  padding: 0.4rem;
+  overflow: hidden;
+  border: 1px solid var(--bs-border-color);
+  background: var(--bs-body-bg);
+}
+
+.copy-source-calendar-day--outside {
+  color: var(--bs-secondary-color);
+  background: var(--bs-tertiary-bg);
+}
+
+.copy-source-calendar-day__heading {
+  margin-bottom: 0.3rem;
+  font-size: 0.82rem;
+}
+
+.copy-source-calendar-day__events {
+  display: grid;
+  max-height: 6.7rem;
+  gap: 0.3rem;
+  overflow-y: auto;
+}
+
+.copy-source-calendar-event {
+  display: grid;
+  gap: 0.05rem;
+  padding: 0.3rem;
+  border: 1px solid var(--bs-border-color);
+  border-left: 3px solid var(--bs-primary);
+  border-radius: 0.35rem;
+  background: var(--bs-tertiary-bg);
+  color: var(--bs-body-color);
+  font-size: 0.72rem;
+  line-height: 1.3;
+}
+
+.copy-source-calendar-event span,
+.copy-source-calendar-event small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.copy-source-calendar-event small {
+  color: var(--bs-secondary-color);
 }
 
 .weekly-template-day {
