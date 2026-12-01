@@ -15,6 +15,13 @@ describe('error normalization', () => {
     expect(normalizeAppError(new Error('STAFF_NOT_FOUND')).message).toContain('hồ sơ nhân sự')
   })
 
+  it('explains prepaid schedule and locked tuition mode errors', () => {
+    expect(normalizeAppError(new Error('PREPAID_SCHEDULE_NOT_CONFIRMED')).message)
+      .toContain('chưa được chốt')
+    expect(normalizeAppError(new Error('TUITION_COLLECTION_MODE_LOCKED')).message)
+      .toContain('Không thể đổi loại thu')
+  })
+
   it('maps rejected credentials to the credential message instead of expired session', () => {
     const result = normalizeAppError({ code: 'INVALID_CREDENTIALS', status: 401, message: 'Unauthorized' }, 'fallback')
 

@@ -17,6 +17,8 @@ export interface MonthlyFinanceStore {
   saveStudentRate(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   saveClassTuitionRate(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   saveStudentTuitionDiscount(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
+  saveTuitionCollectionMode(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
+  confirmPrepaidSchedule(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   saveStaffRate(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   recordPayment(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   createEntry(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
@@ -35,6 +37,7 @@ const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const PAYMENT_METHODS: PaymentMethod[] = ["CASH", "BANK_TRANSFER", "OTHER"];
 const DIRECTIONS: FinanceDirection[] = ["INCOME", "EXPENSE"];
 const SESSION_TUITION_START_MONTH = "2026-11";
+const TUITION_COLLECTION_MODES = ["POSTPAID", "PREPAID"] as const;
 
 function codedError(code: string): CodedError {
   return Object.assign(new Error(code), { code });
@@ -137,6 +140,23 @@ function normalizeOperation(input: MonthlyFinanceInput): MonthlyFinanceInput {
         class_id: requireUuid(input.class_id),
         student_id: requireUuid(input.student_id),
         discount_percent: requireDiscountPercent(input.discount_percent),
+      };
+    case "save_tuition_collection_mode":
+      if (typeof input.collection_mode !== "string"
+        || !TUITION_COLLECTION_MODES.includes(input.collection_mode as typeof TUITION_COLLECTION_MODES[number])) {
+        throw codedError("INVALID_INPUT");
+      }
+      return {
+        operation: input.operation,
+        month_key: requireSessionTuitionMonth(input.month_key),
+        class_id: requireUuid(input.class_id),
+        collection_mode: input.collection_mode as "POSTPAID" | "PREPAID",
+      };
+    case "confirm_prepaid_schedule":
+      return {
+        operation: input.operation,
+        month_key: requireSessionTuitionMonth(input.month_key),
+        class_id: requireUuid(input.class_id),
       };
     case "save_staff_rate":
       return {
@@ -250,6 +270,12 @@ export function createMonthlyFinanceHandler(dependencies: MonthlyFinanceDependen
           break;
         case "save_student_tuition_discount":
           result = await store.saveStudentTuitionDiscount(input, caller.user.id);
+          break;
+        case "save_tuition_collection_mode":
+          result = await store.saveTuitionCollectionMode(input, caller.user.id);
+          break;
+        case "confirm_prepaid_schedule":
+          result = await store.confirmPrepaidSchedule(input, caller.user.id);
           break;
         case "save_staff_rate":
           result = await store.saveStaffRate(input, caller.user.id);

@@ -44,6 +44,8 @@ const monthScheduleTemplates = new Map<string, any[]>()
 const monthlyStudentRateOverrides = new Map<string, number>()
 const monthlyClassTuitionRateOverrides = new Map<string, number>()
 const monthlyStudentDiscountOverrides = new Map<string, number>()
+const monthlyTuitionModeOverrides = new Map<string, 'POSTPAID' | 'PREPAID'>()
+const monthlyScheduleConfirmations = new Set<string>()
 const monthlyStaffRateOverrides = new Map<string, number>()
 const monthlyFinanceEntryOverrides = new Map<string, any[]>()
 
@@ -54,6 +56,7 @@ export const sessions: any[] = [
   { id: 'qa-session-4', class_id: 'qa-class-1', recurrence_schedule_id: 'qa-schedule-1', manual_schedule: false, scheduled_start_at: at(-3, '17:30'), scheduled_end_at: at(-3, '19:00'), status: 'COMPLETED', room: 'QA-A1', session_note: 'Phép chia và luyện tập.', classes: classes[0], class_schedules: schedules[0], session_staff: [{ staff_id: 'qa-teacher-1', assignment_role: 'TEACHER', timesheet_eligible: false, staff: teachers[0] }], session_students: [{ student_id: 'qa-student-1' }, { student_id: 'qa-student-2' }] },
   { id: 'qa-session-5', class_id: 'qa-class-2', recurrence_schedule_id: null, manual_schedule: true, scheduled_start_at: at(3, '15:00'), scheduled_end_at: at(3, '16:30'), status: 'SCHEDULED', room: 'QA-B2', session_note: null, classes: classes[1], class_schedules: null, session_staff: [{ staff_id: 'qa-teacher-2', assignment_role: 'TEACHER', staff: teachers[1] }], session_students: [] },
   { id: 'qa-session-6', class_id: 'qa-class-2', recurrence_schedule_id: null, manual_schedule: true, scheduled_start_at: at(-2, '15:00'), scheduled_end_at: at(-2, '16:30'), status: 'CANCELLED', room: 'QA-B2', session_note: null, classes: classes[1], class_schedules: null, session_staff: [], session_students: [] },
+  { id: 'qa-session-7', class_id: 'qa-class-1', recurrence_schedule_id: 'qa-schedule-1', manual_schedule: false, scheduled_start_at: at(-2, '17:30'), scheduled_end_at: at(-2, '19:00'), status: 'COMPLETED', room: 'QA-A1', session_note: 'Buổi học QA để kiểm tra buổi được bù.', classes: classes[0], class_schedules: schedules[0], session_staff: [{ staff_id: 'qa-teacher-1', assignment_role: 'TEACHER', staff: teachers[0] }], session_students: [{ student_id: 'qa-student-2' }] },
 ]
 
 export const roomRentals: any[] = [
@@ -63,6 +66,7 @@ export const roomRentals: any[] = [
 export const attendance: any[] = [
   { id: 'qa-attendance-1', session_id: 'qa-session-4', student_id: 'qa-student-1', status: 'PRESENT', late_minutes: null, absence_reason: null, homework_score: 8.5, homework_note: 'Bài làm đầy đủ', understanding_score: 4, attitude_score: 5, positive_feedback_count: 1, positive_feedback_raw: 'Chủ động giải thích cách làm', comment: 'Tập trung tốt.', sessions: { ...sessions[3], classes: classes[0], session_staff: sessions[3].session_staff } },
   { id: 'qa-attendance-2', session_id: 'qa-session-4', student_id: 'qa-student-2', status: 'LATE', late_minutes: 5, absence_reason: null, homework_score: 9, homework_note: null, understanding_score: 5, attitude_score: 4, positive_feedback_count: 0, positive_feedback_raw: null, comment: 'Tiến bộ rõ.', sessions: { ...sessions[3], classes: classes[0], session_staff: sessions[3].session_staff } },
+  { id: 'qa-attendance-3', session_id: 'qa-session-7', student_id: 'qa-student-2', status: 'EXCUSED', late_minutes: null, absence_reason: 'QA- Nghỉ có phép', homework_score: null, homework_note: null, understanding_score: null, attitude_score: null, positive_feedback_count: 0, positive_feedback_raw: null, comment: 'QA- Buổi được tính bù.', sessions: { ...sessions[6], classes: classes[0], session_staff: sessions[6].session_staff } },
 ]
 
 export const timesheets: any[] = [
@@ -283,6 +287,12 @@ export async function getMonthlySummary(monthKey: string) {
     const scheduledStart = Date.parse(session.scheduled_start_at)
     return scheduledStart >= Date.parse(startInclusive) && scheduledStart < Date.parse(endExclusive)
   })
+  const serviceMonthKey = new Date(Date.UTC(Number(monthKey.slice(0, 4)), Number(monthKey.slice(5, 7)), 1)).toISOString().slice(0, 7)
+  const serviceBounds = getMonthlySummaryMonthBounds(serviceMonthKey)
+  const tuitionNextSessions = sessions.filter((session) => {
+    const scheduledStart = Date.parse(session.scheduled_start_at)
+    return scheduledStart >= Date.parse(serviceBounds.startInclusive) && scheduledStart < Date.parse(serviceBounds.endExclusive)
+  })
   const rosterRows = monthSessions
     .filter((session) => session.status !== 'CANCELLED')
     .flatMap((session) => (session.session_students || []).map((student: any) => {
@@ -294,6 +304,12 @@ export async function getMonthlySummary(monthKey: string) {
         student_attendances: saved ? { id: saved.id, status: saved.status, homework_score: saved.homework_score } : null,
       }
     }))
+  const tuitionNextRosterRows = tuitionNextSessions
+    .filter((session) => session.status !== 'CANCELLED')
+    .flatMap((session) => (session.session_students || []).map((student: any) => ({
+      session_id: session.id,
+      student_id: student.student_id,
+    })))
 
   const monthStart = `${monthKey}-01`
   const nextMonth = new Date(Date.UTC(Number(monthKey.slice(0, 4)), Number(monthKey.slice(5, 7)), 1)).toISOString().slice(0, 10)
@@ -318,6 +334,7 @@ export async function getMonthlySummary(monthKey: string) {
   })
   const classIds = [...new Set([
     ...monthSessions.map((session) => session.class_id),
+    ...tuitionNextSessions.map((session) => session.class_id),
     ...monthMemberships.map((membership) => membership.class_id),
   ])]
   const classTuitionRates = monthKey >= '2026-11'
@@ -338,6 +355,14 @@ export async function getMonthlySummary(monthKey: string) {
       }]
     })
     : []
+  const tuitionSettings = monthKey >= '2026-11'
+    ? classIds.flatMap((class_id) => {
+      const key = `${monthKey}:${class_id}`
+      const collection_mode = monthlyTuitionModeOverrides.get(key)
+      if (!collection_mode) return []
+      return [{ class_id, collection_mode, schedule_confirmed_at: monthlyScheduleConfirmations.has(key) ? at(0, '10:00') : null }]
+    })
+    : []
   const staffPairs = [...new Map(assignments.map((row: any) => [`${row.session_id}:${row.staff_id}`, row])).values()]
   const staffRatePairs = [...new Map(staffPairs.map((assignment: any) => {
     const session = monthSessions.find((row) => row.id === assignment.session_id)!
@@ -350,17 +375,16 @@ export async function getMonthlySummary(monthKey: string) {
     session_fee: monthlyStaffRateOverrides.get(`${monthKey}:${pair.class_id}:${pair.staff_id}`) ?? 280000,
   }))
   const priorEntries = monthlyFinanceEntryOverrides.get(monthKey) || [
-    { id: `qa-entry-tuition-${monthKey}`, direction: 'INCOME', entry_type: 'TUITION_PAYMENT', category: 'Học phí', amount: 350000, transaction_date: `${monthKey}-20`, payment_method: 'BANK_TRANSFER', description: 'QA- Thu học phí đợt 1', class_id: 'qa-class-1', student_id: 'qa-student-1', staff_id: null, student_rate_id: monthKey < '2026-11' ? studentRates.find((rate) => rate.student_id === 'qa-student-1')?.id || null : null, class_tuition_rate_id: monthKey >= '2026-11' ? classTuitionRates.find((rate) => rate.class_id === 'qa-class-1')?.id || null : null, staff_rate_id: null, archived_at: null, classes: classes[0], students: students[0] },
     { id: `qa-entry-operations-${monthKey}`, direction: 'EXPENSE', entry_type: 'MANUAL', category: 'Vận hành', amount: 120000, transaction_date: `${monthKey}-22`, payment_method: 'CASH', description: 'QA- Chi phí vật dụng lớp', class_id: 'qa-class-1', student_id: null, staff_id: null, student_rate_id: null, class_tuition_rate_id: null, staff_rate_id: null, archived_at: null, classes: classes[0] },
   ]
-  return buildMonthlySummary(monthKey, monthSessions, rosterRows, monthMemberships, assignments, studentRates, staffRates, priorEntries, priorEntries, classTuitionRates, studentTuitionDiscounts)
+  return buildMonthlySummary(monthKey, monthSessions, rosterRows, monthMemberships, assignments, studentRates, staffRates, priorEntries, priorEntries, classTuitionRates, studentTuitionDiscounts, tuitionNextSessions, tuitionNextRosterRows, tuitionSettings)
 }
 export async function getMonthlyLearningSummary(monthKey: string) { return getMonthlySummary(monthKey) }
 export async function getMonthlyFinanceSummary(monthKey: string) { return getMonthlySummary(monthKey) }
 
 export async function copyPreviousMonthlyFinanceRates(month_key: string) {
   await query(true)
-  return { copied_student_rates: 0, copied_class_tuition_rates: 0, copied_student_discounts: 0, copied_staff_rates: 0 }
+  return { copied_student_rates: 0, copied_class_tuition_rates: 0, copied_student_discounts: 0, copied_collection_modes: 0, copied_staff_rates: 0 }
 }
 export async function saveMonthlyStudentRate(input: any) {
   await query(true)
@@ -375,6 +399,19 @@ export async function saveMonthlyClassTuitionRate(input: any) {
 export async function saveMonthlyStudentTuitionDiscount(input: any) {
   await query(true)
   monthlyStudentDiscountOverrides.set(`${input.month_key}:${input.class_id}:${input.student_id}`, input.discount_percent)
+  return { saved: true }
+}
+export async function saveMonthlyTuitionCollectionMode(input: { month_key: string; class_id: string; collection_mode: 'POSTPAID' | 'PREPAID' }) {
+  await query(true)
+  const key = `${input.month_key}:${input.class_id}`
+  const previousMode = monthlyTuitionModeOverrides.get(key) ?? 'POSTPAID'
+  monthlyTuitionModeOverrides.set(key, input.collection_mode)
+  if (previousMode !== input.collection_mode) monthlyScheduleConfirmations.delete(key)
+  return { saved: true }
+}
+export async function confirmMonthlyPrepaidSchedule(input: { month_key: string; class_id: string }) {
+  await query(true)
+  monthlyScheduleConfirmations.add(`${input.month_key}:${input.class_id}`)
   return { saved: true }
 }
 export async function saveMonthlyStaffRate(input: any) {

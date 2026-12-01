@@ -66,7 +66,7 @@ Manifest là nguồn phiên bản dependency chính xác. Môi trường dự á
 
 ## Supabase: database và Edge Functions
 
-- `supabase/migrations/` là schema, enum, constraints, helper/trigger SQL nội bộ, grants, RLS, index và thay đổi theo thứ tự; migration mới nhất trong repo là `0069`. RPC còn trong lịch sử/source là legacy, không phải cách triển khai cho thay đổi mới.
+- `supabase/migrations/` là schema, enum, constraints, helper/trigger SQL nội bộ, grants, RLS, index và thay đổi theo thứ tự; migration mới nhất trong repo là `0072`. RPC còn trong lịch sử/source là legacy, không phải cách triển khai cho thay đổi mới.
 - `supabase/functions/<name>/index.ts` là HTTP entrypoint; một số route tách `handler.ts` để kiểm thử logic. `_shared/` chứa auth, CORS, password-reset và response/error.
 - Các route hiện có bao phủ account status/create/reset, bootstrap/login, cập nhật trạng thái buổi và learning, AI học sinh, tối ưu nhận xét giáo viên, submit/review chấm công, thuê phòng Admin và submit public phản hồi phụ huynh. Danh sách từng file nằm trong inventory.
 - `supabase/tests/` chứa kiểm thử SQL cho lập buổi, conflict phòng, giới hạn teacher, learning/RLS, roster và timesheet. Đọc test liên quan cùng migration tạo/sửa object.

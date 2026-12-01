@@ -18,15 +18,16 @@ vi.mock('./supabase', () => ({
     from(table: string) {
       const query: any = {
         rangeArgs: null as [number, number] | null,
+        queryFilters: [] as Array<{ method: string; args: unknown[] }>,
         select(columns: string) {
           mockState.selections.push({ table, columns })
           return query
         },
         eq(...args: unknown[]) { mockState.calls.push({ table, method: 'eq', args }); return query },
-        gte(...args: unknown[]) { mockState.calls.push({ table, method: 'gte', args }); return query },
-        in(...args: unknown[]) { mockState.calls.push({ table, method: 'in', args }); return query },
+        gte(...args: unknown[]) { query.queryFilters.push({ method: 'gte', args }); mockState.calls.push({ table, method: 'gte', args }); return query },
+        in(...args: unknown[]) { query.queryFilters.push({ method: 'in', args }); mockState.calls.push({ table, method: 'in', args }); return query },
         lte(...args: unknown[]) { mockState.calls.push({ table, method: 'lte', args }); return query },
-        lt(...args: unknown[]) { mockState.calls.push({ table, method: 'lt', args }); return query },
+        lt(...args: unknown[]) { query.queryFilters.push({ method: 'lt', args }); mockState.calls.push({ table, method: 'lt', args }); return query },
         is(...args: unknown[]) { mockState.calls.push({ table, method: 'is', args }); return query },
         or(...args: unknown[]) { mockState.calls.push({ table, method: 'or', args }); return query },
         order(...args: unknown[]) { mockState.calls.push({ table, method: 'order', args }); return query },
@@ -35,9 +36,23 @@ vi.mock('./supabase', () => ({
         maybeSingle() { return query },
         then(resolve: (value: { data: unknown; error: null }) => unknown, reject?: (reason: unknown) => unknown) {
           const data = mockState.responses[table] ?? []
-          const ranged = Array.isArray(data) && query.rangeArgs
-            ? data.slice(query.rangeArgs[0], query.rangeArgs[1] + 1)
-            : data
+          let filtered = Array.isArray(data) ? data : data
+          if (table === 'sessions' && Array.isArray(filtered)) {
+            const dateFilters = query.queryFilters.filter((item) =>
+              (item.method === 'gte' || item.method === 'lt') && item.args[0] === 'scheduled_start_at')
+            filtered = filtered.filter((row) => dateFilters.every((filter) => {
+              const sessionStart = new Date((row as { scheduled_start_at: string }).scheduled_start_at).getTime()
+              const bound = new Date(String(filter.args[1])).getTime()
+              return filter.method === 'gte' ? sessionStart >= bound : sessionStart < bound
+            }))
+          }
+          if (table === 'session_students' && Array.isArray(filtered)) {
+            const sessionIds = query.queryFilters.find((item) => item.method === 'in' && item.args[0] === 'session_id')?.args[1] as string[] | undefined
+            if (sessionIds) filtered = filtered.filter((row) => sessionIds.includes((row as { session_id: string }).session_id))
+          }
+          const ranged = Array.isArray(filtered) && query.rangeArgs
+            ? filtered.slice(query.rangeArgs[0], query.rangeArgs[1] + 1)
+            : filtered
           return Promise.resolve({ data: ranged, error: null }).then(resolve, reject)
         },
       }
@@ -204,13 +219,19 @@ describe('monthly summary query', () => {
     mockState.responses.sessions = [{
       id: 'qa-session-finance', class_id: 'qa-class-1', status: 'COMPLETED', scheduled_start_at: '2026-11-03T10:00:00+07:00',
       classes: { id: 'qa-class-1', code: 'QA-1', name: 'QA Toán' },
+    }, {
+      id: 'qa-session-finance-next', class_id: 'qa-class-1', status: 'SCHEDULED', scheduled_start_at: '2026-12-03T10:00:00+07:00',
+      classes: { id: 'qa-class-1', code: 'QA-1', name: 'QA Toán' },
     }]
     mockState.responses.class_memberships = [{
       class_id: 'qa-class-1', student_id: 'qa-student-1', start_date: '2026-11-01', end_date: null, status: 'ACTIVE',
       students: { id: 'qa-student-1', student_code: 'QA-S1', full_name: 'QA An', status: 'ACTIVE' },
       classes: { id: 'qa-class-1', code: 'QA-1', name: 'QA Toán' },
     }]
-    mockState.responses.session_students = [{ session_id: 'qa-session-finance', student_id: 'qa-student-1' }]
+    mockState.responses.session_students = [
+      { session_id: 'qa-session-finance', student_id: 'qa-student-1', student_attendances: [{ status: 'EXCUSED' }] },
+      { session_id: 'qa-session-finance-next', student_id: 'qa-student-1' },
+    ]
     mockState.responses.monthly_finance_tuition_class_rates = [{ id: 'qa-class-rate', class_id: 'qa-class-1', session_fee: 100 }]
     mockState.responses.session_staff = [{
       session_id: 'qa-session-finance', staff_id: 'qa-teacher-1', staff: { id: 'qa-teacher-1', staff_code: 'QA-T1', full_name: 'QA Teacher' },
@@ -219,15 +240,18 @@ describe('monthly summary query', () => {
     const summary = await getMonthlyFinanceSummary('2026-11')
 
     expect(summary.staffPays[0]).toMatchObject({ staffName: 'QA Teacher', sessionCount: 1 })
-    expect(summary.studentFees[0]).toMatchObject({ studentId: 'qa-student-1', eligibleSessionCount: 1, amountDue: 100 })
+    expect(summary.studentFees[0]).toMatchObject({ studentId: 'qa-student-1', eligibleSessionCount: 1, totalSessionCount: 1, amountDue: 100 })
     expect(mockState.selections.find(({ table }) => table === 'class_memberships')?.columns)
       .toContain('students(id,student_code,full_name,status)')
-    expect(mockState.selections.find(({ table }) => table === 'session_students')?.columns).toBe('session_id,student_id')
+    expect(mockState.selections.some(({ table, columns }) => table === 'session_students'
+      && columns === 'session_id,student_id,students(id,student_code,full_name),student_attendances(id,status,homework_score)')).toBe(true)
+    expect(mockState.selections.some(({ table, columns }) => table === 'session_students' && columns === 'session_id,student_id')).toBe(true)
+    expect(mockState.calls).toContainEqual({ table: 'sessions', method: 'gte', args: ['scheduled_start_at', '2026-11-30T17:00:00.000Z'] })
   })
 
   it('loads class tuition rates and student discounts from the November 2026 model', async () => {
     mockState.responses.sessions = [{
-      id: 'qa-class-session', class_id: 'qa-class-1', status: 'SCHEDULED',
+      id: 'qa-class-session', class_id: 'qa-class-1', status: 'COMPLETED',
       scheduled_start_at: '2026-11-05T10:00:00+07:00',
       classes: { id: 'qa-class-1', code: 'QA-1', name: 'QA Toán' },
     }]
@@ -256,6 +280,38 @@ describe('monthly summary query', () => {
     expect(mockState.selections.some((item) => item.table === 'monthly_finance_tuition_student_discounts')).toBe(true)
     expect(summary.studentFees[0]?.amountDue).not.toBe(900000)
     expect(mockState.rpcCalls).toEqual([])
+  })
+
+  it('uses actual next-month roster and prior-month EXCUSED attendance for unconfirmed prepayment', async () => {
+    mockState.responses.sessions = [
+      { id: 'qa-nov-completed', class_id: 'qa-class-1', status: 'COMPLETED', scheduled_start_at: '2026-11-03T10:00:00+07:00', classes: { id: 'qa-class-1', code: 'QA-1', name: 'QA Toán' } },
+      { id: 'qa-dec-one', class_id: 'qa-class-1', status: 'SCHEDULED', scheduled_start_at: '2026-12-03T10:00:00+07:00', classes: { id: 'qa-class-1', code: 'QA-1', name: 'QA Toán' } },
+      { id: 'qa-dec-two', class_id: 'qa-class-1', status: 'SCHEDULED', scheduled_start_at: '2026-12-17T10:00:00+07:00', classes: { id: 'qa-class-1', code: 'QA-1', name: 'QA Toán' } },
+    ]
+    mockState.responses.class_memberships = [{
+      class_id: 'qa-class-1', student_id: 'qa-student-1', start_date: '2026-11-01', end_date: null, status: 'ACTIVE',
+      students: { id: 'qa-student-1', student_code: 'QA-S1', full_name: 'QA An', status: 'ACTIVE' },
+      classes: { id: 'qa-class-1', code: 'QA-1', name: 'QA Toán' },
+    }]
+    mockState.responses.session_students = [
+      { session_id: 'qa-nov-completed', student_id: 'qa-student-1', student_attendances: [{ status: 'EXCUSED' }] },
+      { session_id: 'qa-dec-one', student_id: 'qa-student-1' },
+      { session_id: 'qa-dec-two', student_id: 'qa-student-1' },
+    ]
+    mockState.responses.monthly_finance_tuition_class_rates = [{ id: 'qa-class-rate', class_id: 'qa-class-1', session_fee: 100 }]
+    mockState.responses.monthly_finance_tuition_student_discounts = [{ class_id: 'qa-class-1', student_id: 'qa-student-1', discount_percent: 0 }]
+    mockState.responses.monthly_finance_tuition_class_settings = [{ class_id: 'qa-class-1', collection_mode: 'PREPAID', schedule_confirmed_at: null }]
+
+    const summary = await getMonthlyFinanceSummary('2026-11')
+
+    expect(summary.studentFees[0]).toMatchObject({
+      collectionMode: 'PREPAID', serviceMonthKey: '2026-12', eligibleSessionCount: 2,
+      makeupSessionCount: 1, billableSessionCount: 1, amountDue: 100, isProvisional: true,
+    })
+    expect(summary.tuitionDueTotal).toBe(0)
+    expect(summary.tuitionClasses[0]).toMatchObject({ activeStudentCount: 1, sessionCount: 2, provisionalAmount: 100, amountDue: 0 })
+    expect(mockState.selections.some(({ table }) => table === 'monthly_finance_tuition_class_settings')).toBe(true)
+    expect(mockState.calls).toContainEqual({ table: 'sessions', method: 'gte', args: ['scheduled_start_at', '2026-11-30T17:00:00.000Z'] })
   })
 })
 

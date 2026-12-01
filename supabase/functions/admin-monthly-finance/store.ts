@@ -127,6 +127,18 @@ async function assertMonthlyMembership(
   if (!rows[0]) throw codedError("STUDENT_NOT_IN_CLASS_MONTH");
 }
 
+async function assertActiveStudent(tx: TransactionSql, studentId: string) {
+  const rows = await tx<{ id: string }[]>`
+    select id from public.students where id = ${studentId}::uuid and status = 'ACTIVE' for key share
+  `;
+  if (!rows[0]) throw codedError("STUDENT_NOT_ACTIVE");
+}
+
+function nextMonth(year: number, month: number) {
+  const date = new Date(Date.UTC(year, month, 1));
+  return { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1 };
+}
+
 async function assertMonthlyStaffAssignment(
   tx: TransactionSql,
   classId: string,
@@ -165,6 +177,8 @@ export function createMonthlyFinanceStore(sql: Sql = postgres(databaseUrl(), {
   saveStudentRate(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   saveClassTuitionRate(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   saveStudentTuitionDiscount(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
+  saveTuitionCollectionMode(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
+  confirmPrepaidSchedule(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   saveStaffRate(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   recordPayment(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   createEntry(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
@@ -181,6 +195,7 @@ export function createMonthlyFinanceStore(sql: Sql = postgres(databaseUrl(), {
         let studentRows: { id: string }[] = [];
         let classTuitionRows: { id: string }[] = [];
         let discountRows: { id: string }[] = [];
+        let collectionModeRows: { id: string }[] = [];
         if (copyPolicy.studentRates) {
           studentRows = await tx<{ id: string }[]>`
             insert into public.monthly_finance_student_rates(class_id, student_id, year, month, monthly_fee, created_by)
@@ -191,6 +206,14 @@ export function createMonthlyFinanceStore(sql: Sql = postgres(databaseUrl(), {
             returning id
           `;
         } else if (copyPolicy.classTuitionRates && copyPolicy.studentDiscounts) {
+          collectionModeRows = await tx<{ id: string }[]>`
+            insert into public.monthly_finance_tuition_class_settings(class_id, year, month, collection_mode, created_by)
+            select class_id, ${target.year}, ${target.month}, collection_mode, ${actorUserId}::uuid
+            from public.monthly_finance_tuition_class_settings
+            where year = ${source.year} and month = ${source.month}
+            on conflict (class_id, year, month) do nothing
+            returning id
+          `;
           classTuitionRows = await tx<{ id: string }[]>`
             insert into public.monthly_finance_tuition_class_rates(class_id, year, month, session_fee, created_by)
             select class_id, ${target.year}, ${target.month}, session_fee, ${actorUserId}::uuid
@@ -221,12 +244,14 @@ export function createMonthlyFinanceStore(sql: Sql = postgres(databaseUrl(), {
           copied_student_rates: studentRows.length,
           copied_class_tuition_rates: classTuitionRows.length,
           copied_student_discounts: discountRows.length,
+          copied_collection_modes: collectionModeRows.length,
           copied_staff_rates: staffRows.length,
         }, "Admin copied finance rates from the previous month.");
         return {
           copied_student_rates: studentRows.length,
           copied_class_tuition_rates: classTuitionRows.length,
           copied_student_discounts: discountRows.length,
+          copied_collection_modes: collectionModeRows.length,
           copied_staff_rates: staffRows.length,
         };
       });
@@ -280,12 +305,18 @@ export function createMonthlyFinanceStore(sql: Sql = postgres(databaseUrl(), {
       const { year, month } = monthParts(input.month_key!);
       return await sql.begin(async (tx) => {
         await authorize(tx, actorUserId);
-        await assertMonthlyMembership(tx, input.class_id!, input.student_id!, year, month);
         await tx`
           select id from public.monthly_finance_tuition_class_rates
           where class_id = ${input.class_id!}::uuid and year = ${year} and month = ${month}
           for update
         `;
+        const settingRows = await tx<{ collection_mode: string }[]>`
+          select collection_mode from public.monthly_finance_tuition_class_settings
+          where class_id = ${input.class_id!}::uuid and year = ${year} and month = ${month}
+        `;
+        const service = settingRows[0]?.collection_mode === "PREPAID" ? nextMonth(year, month) : { year, month };
+        await assertMonthlyMembership(tx, input.class_id!, input.student_id!, service.year, service.month);
+        await assertActiveStudent(tx, input.student_id!);
         const before = await tx<{ row: Record<string, unknown> }[]>`
           select to_jsonb(discount) as row from public.monthly_finance_tuition_student_discounts discount
           where class_id = ${input.class_id!}::uuid and student_id = ${input.student_id!}::uuid
@@ -300,6 +331,71 @@ export function createMonthlyFinanceStore(sql: Sql = postgres(databaseUrl(), {
         const row = rows[0]?.row;
         if (!row) throw codedError("FINANCE_DISCOUNT_SAVE_FAILED");
         await writeAudit(tx, actorUserId, "MONTHLY_TUITION_DISCOUNT_SAVE", "monthly_finance_tuition_student_discounts", String(row.id), before[0]?.row ?? null, row, "Admin saved student tuition discount.");
+        return { saved: true };
+      });
+    },
+
+    async saveTuitionCollectionMode(input, actorUserId) {
+      const { year, month } = monthParts(input.month_key!);
+      return await sql.begin(async (tx) => {
+        await authorize(tx, actorUserId);
+        await tx`
+          select id from public.monthly_finance_tuition_class_rates
+          where class_id = ${input.class_id!}::uuid and year = ${year} and month = ${month}
+          for update
+        `;
+        const beforeRows = await tx<{ row: Record<string, unknown> }[]>`
+          select to_jsonb(setting) as row from public.monthly_finance_tuition_class_settings setting
+          where class_id = ${input.class_id!}::uuid and year = ${year} and month = ${month} for update
+        `;
+        const before = beforeRows[0]?.row ?? null;
+        const previousMode = String(before?.collection_mode ?? "POSTPAID");
+        if (previousMode !== input.collection_mode) {
+          const paymentRows = await tx<{ exists: boolean }[]>`
+            select exists (
+              select 1
+              from public.monthly_finance_entries entry
+              join public.monthly_finance_tuition_class_rates rate on rate.id = entry.class_tuition_rate_id
+              where rate.class_id = ${input.class_id!}::uuid and rate.year = ${year} and rate.month = ${month}
+            ) as exists
+          `;
+          if (paymentRows[0]?.exists) throw codedError("TUITION_COLLECTION_MODE_LOCKED");
+        }
+        const rows = await tx<{ row: Record<string, unknown> }[]>`
+          insert into public.monthly_finance_tuition_class_settings(class_id, year, month, collection_mode, created_by)
+          values (${input.class_id!}::uuid, ${year}, ${month}, ${input.collection_mode!}, ${actorUserId}::uuid)
+          on conflict (class_id, year, month) do update
+            set collection_mode = excluded.collection_mode,
+                schedule_confirmed_at = case when monthly_finance_tuition_class_settings.collection_mode is distinct from excluded.collection_mode then null else monthly_finance_tuition_class_settings.schedule_confirmed_at end,
+                schedule_confirmed_by = case when monthly_finance_tuition_class_settings.collection_mode is distinct from excluded.collection_mode then null else monthly_finance_tuition_class_settings.schedule_confirmed_by end
+          returning to_jsonb(monthly_finance_tuition_class_settings) as row
+        `;
+        const row = rows[0]?.row;
+        if (!row) throw codedError("TUITION_COLLECTION_MODE_SAVE_FAILED");
+        await writeAudit(tx, actorUserId, "MONTHLY_TUITION_COLLECTION_MODE_SAVE", "monthly_finance_tuition_class_settings", String(row.id), before, row, "Admin saved tuition collection mode.");
+        return { saved: true };
+      });
+    },
+
+    async confirmPrepaidSchedule(input, actorUserId) {
+      const { year, month } = monthParts(input.month_key!);
+      return await sql.begin(async (tx) => {
+        await authorize(tx, actorUserId);
+        const beforeRows = await tx<{ row: Record<string, unknown> }[]>`
+          select to_jsonb(setting) as row from public.monthly_finance_tuition_class_settings setting
+          where class_id = ${input.class_id!}::uuid and year = ${year} and month = ${month} for update
+        `;
+        const before = beforeRows[0]?.row;
+        if (before?.collection_mode !== "PREPAID") throw codedError("TUITION_MODE_NOT_PREPAID");
+        const rows = await tx<{ row: Record<string, unknown> }[]>`
+          update public.monthly_finance_tuition_class_settings
+          set schedule_confirmed_at = now(), schedule_confirmed_by = ${actorUserId}::uuid
+          where class_id = ${input.class_id!}::uuid and year = ${year} and month = ${month}
+          returning to_jsonb(monthly_finance_tuition_class_settings) as row
+        `;
+        const row = rows[0]?.row;
+        if (!row) throw codedError("TUITION_SCHEDULE_CONFIRM_FAILED");
+        await writeAudit(tx, actorUserId, "MONTHLY_TUITION_SCHEDULE_CONFIRM", "monthly_finance_tuition_class_settings", String(row.id), before, row, "Admin confirmed prepaid tuition schedule.");
         return { saved: true };
       });
     },
@@ -343,7 +439,23 @@ export function createMonthlyFinanceStore(sql: Sql = postgres(databaseUrl(), {
             if (!rate) throw codedError("TUITION_RATE_NOT_FOUND");
             const year = Number(rate.year);
             const month = Number(rate.month);
-            await assertMonthlyMembership(tx, rate.class_id, input.student_id!, year, month);
+            const settingRows = await tx<{ collection_mode: string; schedule_confirmed_at: string | null }[]>`
+              select collection_mode, schedule_confirmed_at
+              from public.monthly_finance_tuition_class_settings
+              where class_id = ${rate.class_id}::uuid and year = ${year} and month = ${month}
+            `;
+            const collectionMode = settingRows[0]?.collection_mode ?? "POSTPAID";
+            const prepaid = collectionMode === "PREPAID";
+            const service = prepaid ? nextMonth(year, month) : { year, month };
+            await assertMonthlyMembership(tx, rate.class_id, input.student_id!, service.year, service.month);
+            await assertActiveStudent(tx, input.student_id!);
+            const lockedSettingRows = await tx<{ schedule_confirmed_at: string | null }[]>`
+              select schedule_confirmed_at
+              from public.monthly_finance_tuition_class_settings
+              where class_id = ${rate.class_id}::uuid and year = ${year} and month = ${month}
+              for update
+            `;
+            if (prepaid && !lockedSettingRows[0]?.schedule_confirmed_at) throw codedError("PREPAID_SCHEDULE_NOT_CONFIRMED");
             const discountRows = await tx<{ discount_percent: number }[]>`
               select discount_percent from public.monthly_finance_tuition_student_discounts
               where class_id = ${rate.class_id}::uuid and student_id = ${input.student_id!}::uuid
@@ -351,32 +463,58 @@ export function createMonthlyFinanceStore(sql: Sql = postgres(databaseUrl(), {
             `;
             const discountPercent = Number(discountRows[0]?.discount_percent ?? 0);
             const dueRows = await tx<DueRow[]>`
-              with month_sessions as (
-                select (s.scheduled_start_at at time zone 'Asia/Ho_Chi_Minh')::date as business_date
+              with service_sessions as (
+                select s.id, (s.scheduled_start_at at time zone 'Asia/Ho_Chi_Minh')::date as business_date
                 from public.sessions s
                 where s.class_id = ${rate.class_id}::uuid
                   and s.status <> 'CANCELLED'
+                  and (${prepaid}::boolean or s.status = 'COMPLETED')
+                  and s.scheduled_start_at >= (make_date(${service.year}, ${service.month}, 1)::timestamp at time zone 'Asia/Ho_Chi_Minh')
+                  and s.scheduled_start_at < ((make_date(${service.year}, ${service.month}, 1) + interval '1 month')::timestamp at time zone 'Asia/Ho_Chi_Minh')
+                  and exists (
+                    select 1 from public.session_students roster
+                    where roster.session_id = s.id and roster.student_id = ${input.student_id!}::uuid
+                  )
+                  and exists (
+                    select 1 from public.class_memberships membership
+                    where membership.class_id = ${rate.class_id}::uuid
+                      and membership.student_id = ${input.student_id!}::uuid
+                      and membership.start_date <= (s.scheduled_start_at at time zone 'Asia/Ho_Chi_Minh')::date
+                      and coalesce(membership.end_date, 'infinity'::date) >= (s.scheduled_start_at at time zone 'Asia/Ho_Chi_Minh')::date
+                      and (membership.status = 'ACTIVE' or membership.end_date is not null)
+                  )
+              ), makeup as (
+                select count(distinct s.id)::numeric as excused_count
+                from public.sessions s
+                join public.session_students roster on roster.session_id = s.id and roster.student_id = ${input.student_id!}::uuid
+                join public.student_attendances attendance on attendance.session_id = s.id
+                  and attendance.student_id = roster.student_id and attendance.status = 'EXCUSED'
+                where ${prepaid}::boolean
+                  and s.class_id = ${rate.class_id}::uuid
+                  and s.status = 'COMPLETED'
                   and s.scheduled_start_at >= (make_date(${year}, ${month}, 1)::timestamp at time zone 'Asia/Ho_Chi_Minh')
                   and s.scheduled_start_at < ((make_date(${year}, ${month}, 1) + interval '1 month')::timestamp at time zone 'Asia/Ho_Chi_Minh')
+                  and exists (
+                    select 1 from public.class_memberships membership
+                    where membership.class_id = ${rate.class_id}::uuid
+                      and membership.student_id = ${input.student_id!}::uuid
+                      and membership.start_date <= (s.scheduled_start_at at time zone 'Asia/Ho_Chi_Minh')::date
+                      and coalesce(membership.end_date, 'infinity'::date) >= (s.scheduled_start_at at time zone 'Asia/Ho_Chi_Minh')::date
+                      and (membership.status = 'ACTIVE' or membership.end_date is not null)
+                  )
               ), counts as (
-                select count(*) filter (where exists (
-                  select 1 from public.class_memberships membership
-                  where membership.class_id = ${rate.class_id}::uuid
-                    and membership.student_id = ${input.student_id!}::uuid
-                    and membership.start_date <= month_sessions.business_date
-                    and coalesce(membership.end_date, 'infinity'::date) >= month_sessions.business_date
-                    and (membership.status = 'ACTIVE' or membership.end_date is not null)
-                ))::numeric as eligible
-                from month_sessions
+                select count(distinct id)::numeric as eligible from service_sessions
               ), paid as (
                 select coalesce(sum(amount), 0)::bigint as amount_paid
                 from public.monthly_finance_entries
                 where class_tuition_rate_id = ${rate.id}::uuid
                   and student_id = ${input.student_id!}::uuid and archived_at is null
               )
-              select round(${Number(rate.session_fee)}::numeric * counts.eligible * (100 - ${discountPercent}) / 100)::bigint as amount_due,
+              select round(${Number(rate.session_fee)}::numeric
+                * greatest(0, counts.eligible - least(counts.eligible, makeup.excused_count))
+                * (100 - ${discountPercent}) / 100)::bigint as amount_due,
                 paid.amount_paid
-              from counts cross join paid
+              from counts cross join makeup cross join paid
             `;
             due = dueRows[0];
           } else {

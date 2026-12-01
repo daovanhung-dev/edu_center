@@ -202,6 +202,7 @@ export function copyPreviousMonthlyFinanceRates(month_key: string) {
     copied_student_rates: number
     copied_class_tuition_rates: number
     copied_student_discounts: number
+    copied_collection_modes: number
     copied_staff_rates: number
   }>(
     'admin-monthly-finance', { operation: 'copy_previous_month', month_key },
@@ -228,6 +229,22 @@ export function saveMonthlyStudentTuitionDiscount(input: {
 }) {
   return invokeFunction<typeof input & { operation: 'save_student_tuition_discount' }, { saved: true }>(
     'admin-monthly-finance', { operation: 'save_student_tuition_discount', ...input },
+  )
+}
+
+export function saveMonthlyTuitionCollectionMode(input: {
+  month_key: string
+  class_id: string
+  collection_mode: 'POSTPAID' | 'PREPAID'
+}) {
+  return invokeFunction<typeof input & { operation: 'save_tuition_collection_mode' }, { saved: true }>(
+    'admin-monthly-finance', { operation: 'save_tuition_collection_mode', ...input },
+  )
+}
+
+export function confirmMonthlyPrepaidSchedule(input: { month_key: string; class_id: string }) {
+  return invokeFunction<typeof input & { operation: 'confirm_prepaid_schedule' }, { saved: true }>(
+    'admin-monthly-finance', { operation: 'confirm_prepaid_schedule', ...input },
   )
 }
 

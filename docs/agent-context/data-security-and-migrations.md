@@ -36,7 +36,7 @@ Import assessment có thể giữ hàng nguồn kể cả khi chưa có attendan
 
 ## Lịch sử migration trong repo
 
-Migration phải được đọc theo thứ tự và kiểm tra migration sau có `CREATE OR REPLACE`, revoke/grant hoặc thay đổi cùng object. Các RPC trong phần này là lịch sử schema/implementation legacy; không tạo hoặc gọi chúng cho thay đổi mới. Hiện repo có `0001–0071`:
+Migration phải được đọc theo thứ tự và kiểm tra migration sau có `CREATE OR REPLACE`, revoke/grant hoặc thay đổi cùng object. Các RPC trong phần này là lịch sử schema/implementation legacy; không tạo hoặc gọi chúng cho thay đổi mới. Hiện repo có `0001–0072`:
 
 - `0001–0006`: extension, enum, Auth/profile, RBAC, hồ sơ student/staff và danh mục học thuật/lớp.
 - `0007–0019`: mô hình ClassMonth/session/attendance/timesheet và các bảng tài chính/notification/audit/function/RLS/index/seed của giai đoạn đầu. Phần tháng và tài chính hiện là lịch sử hoặc bị khóa khỏi app.
@@ -66,6 +66,7 @@ Migration phải được đọc theo thứ tự và kiểm tra migration sau c�
 - `0069`: thêm mức học phí theo học sinh/lớp/tháng, lương buổi theo nhân sự/lớp/tháng và sổ giao dịch riêng cho Tổng kết tháng; Admin/ROOT_ADMIN đọc qua RLS, Edge Function `admin-monthly-finance` ghi mức, thanh toán từng phần và khoản thủ công cùng audit bằng transaction PostgreSQL trực tiếp.
 - `0070`: giữ khóa roster sau khi chốt điểm danh, nhưng cho phép transaction Edge Function có quyền sửa `session_staff` của đúng session; mọi ghi khác vẫn bị chặn. Migration không đổi attendance hoặc roster.
 - `0071`: thêm giá học phí/buổi theo lớp/tháng và giảm giá theo học sinh/lớp/tháng từ 11/2026; thêm liên kết khoản thu tới giá lớp, giữ nguyên dữ liệu và liên kết học phí legacy. Bảng mới bật RLS chỉ đọc qua `ACADEMIC_VIEW`; ghi và audit đi qua Edge Function `admin-monthly-finance`.
+- `0072`: thêm loại thu sau/thu trước và xác nhận lịch theo lớp/kỳ; RLS chỉ đọc qua `ACADEMIC_VIEW`, Edge Function `admin-monthly-finance` ghi và audit. Trigger nội bộ tự xóa xác nhận khi session, roster, membership, attendance nguồn hoặc trạng thái học sinh ảnh hưởng cách tính đổi.
 
 Không sửa, xóa hoặc đổi số migration đã có thể chạy ở môi trường khác. Thay đổi schema bằng migration tiếp theo. Migration production cần nằm trong phạm vi công việc và phải kiểm tra target/backup/migration history trực tiếp; local test không cần áp vào production.
 

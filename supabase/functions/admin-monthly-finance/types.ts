@@ -7,6 +7,8 @@ export interface MonthlyFinanceInput {
     | "save_student_rate"
     | "save_class_tuition_rate"
     | "save_student_tuition_discount"
+    | "save_tuition_collection_mode"
+    | "confirm_prepaid_schedule"
     | "save_staff_rate"
     | "record_payment"
     | "create_entry"
@@ -19,6 +21,7 @@ export interface MonthlyFinanceInput {
   monthly_fee?: number;
   session_fee?: number;
   discount_percent?: number;
+  collection_mode?: "POSTPAID" | "PREPAID";
   target_type?: "TUITION" | "STAFF";
   target_id?: string;
   tuition_model?: "MONTHLY" | "CLASS_SESSION";
@@ -36,6 +39,7 @@ export interface MonthlyFinanceResult {
   copied_student_rates?: number;
   copied_class_tuition_rates?: number;
   copied_student_discounts?: number;
+  copied_collection_modes?: number;
   copied_staff_rates?: number;
   entry_id?: string;
   saved?: boolean;

@@ -13,6 +13,7 @@ import type {
   MonthlySummaryStaffRate,
   MonthlySummaryStudentRate,
   MonthlySummaryStudentTuitionDiscount,
+  MonthlySummaryTuitionClassSetting,
 } from '@/shared/utils/monthly-summary'
 
 async function unwrap<T>(request: PromiseLike<{ data: T | null; error: Error | null }>): Promise<T> {
@@ -357,6 +358,7 @@ async function loadMonthlyActivity(monthKey: string): Promise<MonthlyActivitySou
   const [year, month] = monthKey.split('-').map(Number)
   const monthStart = `${monthKey}-01`
   const nextMonth = new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 10)
+  const twoMonthsAfter = new Date(Date.UTC(year, month + 1, 1)).toISOString().slice(0, 10)
   const [sessions, memberships] = await Promise.all([
     loadPages<MonthlySummarySession>((from, to) => supabase.from('sessions')
       .select('id,class_id,status,scheduled_start_at,classes(id,code,name)')
@@ -367,7 +369,7 @@ async function loadMonthlyActivity(monthKey: string): Promise<MonthlyActivitySou
       .range(from, to), 500),
     loadPages<MonthlySummaryMembership>((from, to) => supabase.from('class_memberships')
       .select('class_id,student_id,start_date,end_date,status,students(id,student_code,full_name,status),classes(id,code,name)')
-      .lt('start_date', nextMonth)
+      .lt('start_date', twoMonthsAfter)
       .or(`end_date.is.null,end_date.gte.${monthStart}`)
       .order('class_id')
       .order('student_id')
@@ -378,6 +380,20 @@ async function loadMonthlyActivity(monthKey: string): Promise<MonthlyActivitySou
     sessions, memberships, startInclusive, endExclusive, monthStart, nextMonth, year, month,
     usesClassSessionTuition: monthKey >= '2026-11',
   }
+}
+
+async function loadTuitionNextMonthSessions(monthKey: string): Promise<MonthlySummarySession[]> {
+  if (monthKey < '2026-11') return []
+  const [year, month] = monthKey.split('-').map(Number)
+  const serviceMonth = new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 7)
+  const bounds = getMonthlySummaryMonthBounds(serviceMonth)
+  return loadPages<MonthlySummarySession>((from, to) => supabase.from('sessions')
+    .select('id,class_id,status,scheduled_start_at,classes(id,code,name)')
+    .gte('scheduled_start_at', bounds.startInclusive)
+    .lt('scheduled_start_at', bounds.endExclusive)
+    .order('scheduled_start_at')
+    .order('id')
+    .range(from, to), 500)
 }
 
 async function loadMonthlyRoster(
@@ -411,6 +427,7 @@ type MonthlyFinanceSource = {
   staffRates: MonthlySummaryStaffRate[]
   classTuitionRates: MonthlySummaryClassTuitionRate[]
   studentTuitionDiscounts: MonthlySummaryStudentTuitionDiscount[]
+  tuitionSettings: MonthlySummaryTuitionClassSetting[]
   paymentEntries: MonthlyFinanceEntry[]
   monthEntries: MonthlyFinanceEntry[]
 }
@@ -428,7 +445,7 @@ async function loadMonthlyFinance(source: MonthlyActivitySource): Promise<Monthl
     staffAssignments.push(...page)
   }
 
-  const [studentRates, staffRates, classTuitionRates, studentTuitionDiscounts] = await Promise.all([
+  const [studentRates, staffRates, classTuitionRates, studentTuitionDiscounts, tuitionSettings] = await Promise.all([
     loadPages<MonthlySummaryStudentRate>((from, to) => supabase.from('monthly_finance_student_rates')
       .select('id,class_id,student_id,monthly_fee').eq('year', year).eq('month', month)
       .order('class_id').order('student_id').range(from, to)),
@@ -444,6 +461,11 @@ async function loadMonthlyFinance(source: MonthlyActivitySource): Promise<Monthl
         .select('class_id,student_id,discount_percent').eq('year', year).eq('month', month)
         .order('class_id').order('student_id').range(from, to))
       : Promise.resolve([] as MonthlySummaryStudentTuitionDiscount[]),
+    usesClassSessionTuition
+      ? loadPages<MonthlySummaryTuitionClassSetting>((from, to) => supabase.from('monthly_finance_tuition_class_settings')
+        .select('class_id,collection_mode,schedule_confirmed_at').eq('year', year).eq('month', month)
+        .order('class_id').range(from, to))
+      : Promise.resolve([] as MonthlySummaryTuitionClassSetting[]),
   ])
 
   const financeColumns = 'id,direction,entry_type,category,amount,transaction_date,payment_method,description,class_id,student_id,staff_id,student_rate_id,class_tuition_rate_id,staff_rate_id,archived_at,classes(id,code,name),students(id,student_code,full_name),staff(id,staff_code,full_name)'
@@ -467,7 +489,7 @@ async function loadMonthlyFinance(source: MonthlyActivitySource): Promise<Monthl
     collectPayments('staff_rate_id', staffRates.map((row) => row.id)),
   ])
   return {
-    staffAssignments, studentRates, staffRates, classTuitionRates, studentTuitionDiscounts,
+    staffAssignments, studentRates, staffRates, classTuitionRates, studentTuitionDiscounts, tuitionSettings,
     paymentEntries: [...new Map(paymentEntries.map((entry) => [entry.id, entry])).values()], monthEntries,
   }
 }
@@ -477,11 +499,14 @@ function buildFinanceSummary(
   source: MonthlyActivitySource,
   rosterRows: MonthlySummaryRosterRow[],
   finance: MonthlyFinanceSource,
+  tuitionNextSessions: MonthlySummarySession[] = [],
+  tuitionNextRosterRows: MonthlySummaryRosterRow[] = [],
 ): MonthlySummary {
   return buildMonthlySummary(
     monthKey, source.sessions, rosterRows, source.memberships, finance.staffAssignments, finance.studentRates,
     finance.staffRates, finance.paymentEntries, finance.monthEntries, finance.classTuitionRates,
     finance.studentTuitionDiscounts,
+    tuitionNextSessions, tuitionNextRosterRows, finance.tuitionSettings,
   )
 }
 
@@ -493,21 +518,24 @@ export async function getMonthlyLearningSummary(monthKey: string): Promise<Month
 
 export async function getMonthlyFinanceSummary(monthKey: string): Promise<MonthlySummary> {
   const source = await loadMonthlyActivity(monthKey)
-  const [rosterRows, finance] = await Promise.all([
-    loadMonthlyRoster(source.sessions, false), loadMonthlyFinance(source),
+  const [rosterRows, finance, tuitionNextSessions] = await Promise.all([
+    loadMonthlyRoster(source.sessions), loadMonthlyFinance(source), loadTuitionNextMonthSessions(monthKey),
   ])
-  return buildFinanceSummary(monthKey, source, rosterRows, finance)
+  const tuitionNextRosterRows = await loadMonthlyRoster(tuitionNextSessions, false)
+  return buildFinanceSummary(monthKey, source, rosterRows, finance, tuitionNextSessions, tuitionNextRosterRows)
 }
 
 export async function getMonthlySummary(monthKey: string): Promise<MonthlySummary> {
   const source = await loadMonthlyActivity(monthKey)
-  const [rosterRows, finance] = await Promise.all([
-    loadMonthlyRoster(source.sessions), loadMonthlyFinance(source),
+  const [rosterRows, finance, tuitionNextSessions] = await Promise.all([
+    loadMonthlyRoster(source.sessions), loadMonthlyFinance(source), loadTuitionNextMonthSessions(monthKey),
   ])
+  const tuitionNextRosterRows = await loadMonthlyRoster(tuitionNextSessions, false)
   return buildMonthlySummary(
     monthKey, source.sessions, rosterRows, source.memberships, finance.staffAssignments,
     finance.studentRates, finance.staffRates, finance.paymentEntries, finance.monthEntries,
     finance.classTuitionRates, finance.studentTuitionDiscounts,
+    tuitionNextSessions, tuitionNextRosterRows, finance.tuitionSettings,
   )
 }
 

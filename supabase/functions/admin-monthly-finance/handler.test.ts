@@ -22,7 +22,7 @@ function dependencies(overrides: Partial<MonthlyFinanceDependencies> = {}) {
   const calls: { auth: number; operations: MonthlyFinanceInput[] } = { auth: 0, operations: [] };
   const store = Object.fromEntries([
     "copyPreviousMonth", "saveStudentRate", "saveClassTuitionRate", "saveStudentTuitionDiscount",
-    "saveStaffRate", "recordPayment", "createEntry", "updateEntry", "archiveEntry",
+    "saveTuitionCollectionMode", "confirmPrepaidSchedule", "saveStaffRate", "recordPayment", "createEntry", "updateEntry", "archiveEntry",
   ].map((key) => [key, async (...args: unknown[]) => {
     const input = key === "copyPreviousMonth" ? { operation: key, month_key: args[0] } : args[0];
     calls.operations.push(input as MonthlyFinanceInput);
@@ -94,6 +94,63 @@ Deno.test("accepts integer discounts from 0 through 100 and rejects fractional o
   }));
   assert(fractional.status === 400 && tooHigh.status === 400, "fractional and out-of-range discounts should be rejected");
   assert(calls.operations.length === 1 && calls.operations[0]?.discount_percent === 100, "invalid discounts must not reach the store");
+});
+
+Deno.test("validates and routes collection mode changes for post-cutover tuition periods", async () => {
+  const { calls, deps } = dependencies();
+  const handler = createMonthlyFinanceHandler(deps);
+  const valid = await handler(request({
+    operation: "save_tuition_collection_mode",
+    month_key: "2026-11",
+    class_id: QA_CLASS,
+    collection_mode: "PREPAID",
+  }));
+  const invalid = await handler(request({
+    operation: "save_tuition_collection_mode",
+    month_key: "2026-10",
+    class_id: QA_CLASS,
+    collection_mode: "UNKNOWN",
+  }));
+  assert(valid.status === 200, "a valid prepaid mode should be accepted");
+  assert(calls.operations[0]?.collection_mode === "PREPAID", "the validated collection mode should reach the store");
+  assert(invalid.status === 400 && calls.operations.length === 1, "unsupported modes or legacy periods should be rejected");
+});
+
+Deno.test("requires a class and month to confirm a prepaid schedule", async () => {
+  const { calls, deps } = dependencies();
+  const handler = createMonthlyFinanceHandler(deps);
+  const valid = await handler(request({
+    operation: "confirm_prepaid_schedule",
+    month_key: "2026-11",
+    class_id: QA_CLASS,
+  }));
+  const invalid = await handler(request({ operation: "confirm_prepaid_schedule", month_key: "2026-10", class_id: QA_CLASS }));
+  assert(valid.status === 200 && calls.operations[0]?.operation === "confirm_prepaid_schedule", "valid schedule confirmations should route to the store");
+  assert(invalid.status === 400 && calls.operations.length === 1, "pre-cutover schedule confirmations should be rejected");
+});
+
+Deno.test("returns an actionable conflict when a prepaid schedule is not confirmed", async () => {
+  const { deps } = dependencies();
+  const store = deps.getStore();
+  store.confirmPrepaidSchedule = async () => ({ saved: true });
+  store.recordPayment = async () => {
+    throw Object.assign(new Error("PREPAID_SCHEDULE_NOT_CONFIRMED"), { code: "PREPAID_SCHEDULE_NOT_CONFIRMED" });
+  };
+  const handler = createMonthlyFinanceHandler(deps);
+  const response = await handler(request({
+    operation: "record_payment",
+    target_type: "TUITION",
+    target_id: QA_CLASS,
+    tuition_model: "CLASS_SESSION",
+    student_id: QA_STUDENT,
+    amount: 100000,
+    transaction_date: "2026-11-30",
+    payment_method: "CASH",
+  }));
+  const body = await response.json();
+  assert(response.status === 409, "unconfirmed prepaid tuition should be returned as a conflict");
+  assert(body.error.code === "PREPAID_SCHEDULE_NOT_CONFIRMED", "the confirmation error code should be preserved");
+  assert(body.error.message.includes("chưa được chốt"), "the response should tell the Admin to confirm the schedule");
 });
 
 Deno.test("keeps the legacy monthly-rate command compatible during the frontend cutover", async () => {

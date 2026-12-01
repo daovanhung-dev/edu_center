@@ -141,6 +141,13 @@ const knownCodes = [
   "STAFF_RATE_NOT_FOUND",
   "NO_OUTSTANDING_BALANCE",
   "PAYMENT_EXCEEDS_BALANCE",
+  "TUITION_COLLECTION_MODE_LOCKED",
+  "TUITION_MODE_NOT_PREPAID",
+  "PREPAID_SCHEDULE_NOT_CONFIRMED",
+  "TUITION_COLLECTION_MODE_SAVE_FAILED",
+  "TUITION_SCHEDULE_CONFIRM_FAILED",
+  "FINANCE_RATE_SAVE_FAILED",
+  "FINANCE_DISCOUNT_SAVE_FAILED",
   "FINANCE_ENTRY_NOT_FOUND",
   "AUTO_FINANCE_ENTRY_IMMUTABLE",
 ];
@@ -199,6 +206,13 @@ const publicMessages: Record<string, string> = {
   STAFF_RATE_NOT_FOUND: "Không tìm thấy mức lương của nhân sự trong tháng.",
   NO_OUTSTANDING_BALANCE: "Khoản này đã thanh toán đủ hoặc chưa có số phải thanh toán.",
   PAYMENT_EXCEEDS_BALANCE: "Số tiền thanh toán vượt quá số còn phải thu/trả.",
+  TUITION_COLLECTION_MODE_LOCKED: "Không thể đổi loại thu sau khi đã ghi nhận khoản học phí của lớp trong kỳ.",
+  TUITION_MODE_NOT_PREPAID: "Chỉ có thể chốt lịch khi lớp đang ở chế độ Thu trước.",
+  PREPAID_SCHEDULE_NOT_CONFIRMED: "Lịch thu trước chưa được chốt. Hãy tải lại và xác nhận lịch tháng tới rồi thử lại.",
+  TUITION_COLLECTION_MODE_SAVE_FAILED: "Không thể lưu loại thu học phí.",
+  TUITION_SCHEDULE_CONFIRM_FAILED: "Không thể chốt lịch thu trước.",
+  FINANCE_RATE_SAVE_FAILED: "Không thể lưu mức học phí.",
+  FINANCE_DISCOUNT_SAVE_FAILED: "Không thể lưu giảm giá học phí.",
   FINANCE_ENTRY_NOT_FOUND: "Không tìm thấy khoản thu/chi hoặc khoản đã được ẩn.",
   AUTO_FINANCE_ENTRY_IMMUTABLE: "Khoản thanh toán học phí/lương không sửa trực tiếp được; hãy ghi khoản điều chỉnh riêng.",
 };
@@ -358,7 +372,10 @@ export function fromError(
         classified.code === "STUDENT_NOT_IN_CLASS_MONTH" ||
         classified.code === "STAFF_NOT_ASSIGNED_TO_CLASS" ||
         classified.code === "NO_OUTSTANDING_BALANCE" ||
-        classified.code === "PAYMENT_EXCEEDS_BALANCE"
+        classified.code === "PAYMENT_EXCEEDS_BALANCE" ||
+        classified.code === "TUITION_COLLECTION_MODE_LOCKED" ||
+        classified.code === "TUITION_MODE_NOT_PREPAID" ||
+        classified.code === "PREPAID_SCHEDULE_NOT_CONFIRMED"
     ? 409
     : classified.code === "ROOM_RENTAL_NOT_FOUND"
     ? 404

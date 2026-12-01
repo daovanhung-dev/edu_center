@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   copyPreviousMonthlyFinanceRates: vi.fn(),
   saveMonthlyClassTuitionRate: vi.fn(),
   saveMonthlyStudentTuitionDiscount: vi.fn(),
+  saveMonthlyTuitionCollectionMode: vi.fn(),
+  confirmMonthlyPrepaidSchedule: vi.fn(),
   saveMonthlyStaffRate: vi.fn(),
   recordMonthlyFinancePayment: vi.fn(),
   createMonthlyFinanceEntry: vi.fn(),
@@ -26,6 +28,8 @@ vi.mock('@/services/commands', async (importOriginal) => ({
   copyPreviousMonthlyFinanceRates: mocks.copyPreviousMonthlyFinanceRates,
   saveMonthlyClassTuitionRate: mocks.saveMonthlyClassTuitionRate,
   saveMonthlyStudentTuitionDiscount: mocks.saveMonthlyStudentTuitionDiscount,
+  saveMonthlyTuitionCollectionMode: mocks.saveMonthlyTuitionCollectionMode,
+  confirmMonthlyPrepaidSchedule: mocks.confirmMonthlyPrepaidSchedule,
   saveMonthlyStaffRate: mocks.saveMonthlyStaffRate,
   recordMonthlyFinancePayment: mocks.recordMonthlyFinancePayment,
   createMonthlyFinanceEntry: mocks.createMonthlyFinanceEntry,
@@ -62,10 +66,16 @@ function summary(monthKey = '2026-11', overrides: Partial<MonthlySummary> = {}):
       }],
     }],
     classTuitionRates: [{ id: 'qa-rate-tuition', classId: 'qa-class-1', sessionFee: 250000 }],
+    tuitionClasses: [{
+      id: 'qa-class-1', code: 'QA-MATH', name: 'QA Toán 5A', collectionMode: 'POSTPAID', serviceMonthKey: monthKey,
+      activeStudentCount: 1, sessionFee: 250000, sessionCount: 4, scheduleConfirmed: true,
+      scheduleConfirmedAt: null, provisionalAmount: 0, amountDue: 900000, amountPaid: 250000, balance: 650000,
+    }],
     studentFees: [{
-      billingModel: 'CLASS_SESSION', rateId: 'qa-rate-tuition', classId: 'qa-class-1', classCode: 'QA-MATH', className: 'QA Toán 5A',
+      billingModel: 'CLASS_SESSION', collectionMode: 'POSTPAID', serviceMonthKey: monthKey, isProvisional: false,
+      rateId: 'qa-rate-tuition', classId: 'qa-class-1', classCode: 'QA-MATH', className: 'QA Toán 5A',
       studentId: 'qa-student-1', studentCode: 'QA-S-001', studentName: 'QA An', monthlyFee: null, sessionFee: 250000, discountPercent: 10,
-      eligibleSessionCount: 4, totalSessionCount: 4, amountDue: 900000, amountPaid: 250000, balance: 650000,
+      eligibleSessionCount: 4, billableSessionCount: 4, makeupSessionCount: 0, totalSessionCount: 4, amountDue: 900000, amountPaid: 250000, balance: 650000,
     }],
     staffPays: [{
       rateId: 'qa-rate-staff', classId: 'qa-class-1', classCode: 'QA-MATH', className: 'QA Toán 5A',
@@ -107,9 +117,11 @@ describe('AdminMonthlySummaryPage child screens', () => {
     mocks.router.replace.mockReset()
     mocks.getMonthlyLearningSummary.mockReset().mockImplementation(async (monthKey: string) => summary(monthKey))
     mocks.getMonthlyFinanceSummary.mockReset().mockImplementation(async (monthKey: string) => summary(monthKey))
-    mocks.copyPreviousMonthlyFinanceRates.mockReset().mockResolvedValue({ copied_student_rates: 0, copied_class_tuition_rates: 1, copied_student_discounts: 1, copied_staff_rates: 1 })
+    mocks.copyPreviousMonthlyFinanceRates.mockReset().mockResolvedValue({ copied_student_rates: 0, copied_class_tuition_rates: 1, copied_student_discounts: 1, copied_collection_modes: 1, copied_staff_rates: 1 })
     mocks.saveMonthlyClassTuitionRate.mockReset().mockResolvedValue({ saved: true })
     mocks.saveMonthlyStudentTuitionDiscount.mockReset().mockResolvedValue({ saved: true })
+    mocks.saveMonthlyTuitionCollectionMode.mockReset().mockResolvedValue({ saved: true })
+    mocks.confirmMonthlyPrepaidSchedule.mockReset().mockResolvedValue({ saved: true })
     mocks.saveMonthlyStaffRate.mockReset().mockResolvedValue({ saved: true })
     mocks.recordMonthlyFinancePayment.mockReset().mockResolvedValue({ saved: true })
     mocks.createMonthlyFinanceEntry.mockReset().mockResolvedValue({ saved: true })
@@ -185,20 +197,62 @@ describe('AdminMonthlySummaryPage child screens', () => {
     expect(mocks.copyPreviousMonthlyFinanceRates).toHaveBeenCalledWith('2026-11')
     expect(wrapper.text()).toContain('Đã sao chép')
 
+    await wrapper.get('.monthly-summary-tuition-class__summary').trigger('click')
+    expect(wrapper.get('[aria-label="Phân loại thu học phí lớp QA Toán 5A"]').isDisabled()).toBe(true)
     await wrapper.get('[aria-label="Giá học phí mỗi buổi của lớp QA Toán 5A"]').setValue('280000')
     const saveRate = wrapper.findAll('button').find((button) => button.text().trim() === 'Lưu giá lớp')
     await saveRate!.trigger('click')
     await flushPromises()
     expect(mocks.saveMonthlyClassTuitionRate).toHaveBeenCalledWith({ month_key: '2026-11', class_id: 'qa-class-1', session_fee: 280000 })
 
-    await wrapper.get('#discount-student-qa-class-1').setValue('qa-student-1')
-    await wrapper.get('[aria-label="Phần trăm giảm giá lớp QA Toán 5A"]').setValue('35')
-    const saveDiscount = wrapper.findAll('button').find((button) => button.text().trim() === 'Lưu giảm giá')
+    await wrapper.get('[aria-label="Phần trăm giảm giá của QA An"]').setValue('35')
+    const discountRow = wrapper.findAll('tbody tr').find((row) => row.text().includes('QA An'))
+    const saveDiscount = discountRow?.findAll('button').find((button) => button.text().trim() === 'Lưu')
     await saveDiscount!.trigger('click')
     await flushPromises()
     expect(mocks.saveMonthlyStudentTuitionDiscount).toHaveBeenCalledWith({
       month_key: '2026-11', class_id: 'qa-class-1', student_id: 'qa-student-1', discount_percent: 35,
     })
+  })
+
+  it('keeps prepaid tuition provisional until schedule confirmation and disables payment', async () => {
+    const prepaidSummary = summary('2026-11', {
+      tuitionClasses: [{
+        id: 'qa-class-1', code: 'QA-MATH', name: 'QA Toán 5A', collectionMode: 'PREPAID', serviceMonthKey: '2026-12',
+        activeStudentCount: 1, sessionFee: 250000, sessionCount: 4, scheduleConfirmed: false,
+        scheduleConfirmedAt: null, provisionalAmount: 900000, amountDue: 0, amountPaid: 0, balance: 0,
+      }],
+      studentFees: [{
+        ...summary().studentFees[0]!, collectionMode: 'PREPAID', serviceMonthKey: '2026-12', isProvisional: true,
+        makeupSessionCount: 1, billableSessionCount: 3, amountPaid: 0, balance: null,
+      }],
+      tuitionDueTotal: 0,
+    })
+    mocks.getMonthlyFinanceSummary.mockResolvedValue(prepaidSummary)
+    setRoute(monthlySummaryPaths.tuition)
+    const wrapper = mountPage()
+    await flushPromises()
+    await wrapper.get('.monthly-summary-tuition-class__summary').trigger('click')
+
+    expect(wrapper.text()).toContain('Tạm tính.')
+    expect(wrapper.text()).toContain('Chốt lịch tháng tới')
+    expect(wrapper.text()).toContain('Buổi được bù')
+    const tuitionRow = wrapper.findAll('tbody tr').find((row) => row.text().includes('QA An'))
+    expect(tuitionRow?.findAll('button').find((button) => button.text().trim() === 'Thu')?.isDisabled()).toBe(true)
+    expect(wrapper.text()).toContain('0 ₫')
+
+    await wrapper.get('[aria-label="Phân loại thu học phí lớp QA Toán 5A"]').setValue('POSTPAID')
+    const saveMode = wrapper.findAll('button').find((button) => button.text().trim() === 'Lưu loại thu')
+    await saveMode!.trigger('click')
+    await flushPromises()
+    expect(mocks.saveMonthlyTuitionCollectionMode).toHaveBeenCalledWith({
+      month_key: '2026-11', class_id: 'qa-class-1', collection_mode: 'POSTPAID',
+    })
+
+    const confirm = wrapper.findAll('button').find((button) => button.text().trim() === 'Chốt lịch tháng tới')
+    await confirm!.trigger('click')
+    await flushPromises()
+    expect(mocks.confirmMonthlyPrepaidSchedule).toHaveBeenCalledWith({ month_key: '2026-11', class_id: 'qa-class-1' })
   })
 
   it('shows salary rates and supports recording a partial payment', async () => {
