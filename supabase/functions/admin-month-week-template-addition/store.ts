@@ -284,7 +284,7 @@ export function createMonthTemplateAdditionStore(
       return await connection.begin(async (tx) => {
         const plan = await buildPlan(tx, input, actorUserId);
         await tx.unsafe(
-          "drop function pg_temp._build_month_week_template_addition_plan(date, jsonb, text, text)",
+          "drop function pg_temp._build_month_week_template_addition_plan(date, jsonb, text, text, text)",
         );
         return previewFromPlan(plan);
       });
@@ -308,7 +308,7 @@ export function createMonthTemplateAdditionStore(
         }
         const result = await applyActions(tx, plan, input, actorUserId);
         await tx.unsafe(
-          "drop function pg_temp._build_month_week_template_addition_plan(date, jsonb, text, text)",
+          "drop function pg_temp._build_month_week_template_addition_plan(date, jsonb, text, text, text)",
         );
         return result;
       });
