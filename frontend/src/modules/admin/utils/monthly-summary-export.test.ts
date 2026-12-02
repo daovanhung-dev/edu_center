@@ -1,0 +1,104 @@
+import * as XLSX from 'xlsx'
+import { describe, expect, it } from 'vitest'
+import type { MonthlySummary } from '@/shared/utils/monthly-summary'
+import { buildMonthlySummaryWorkbook, monthlySummaryExportFilename } from './monthly-summary-export'
+
+const summary: MonthlySummary = {
+  monthKey: '2026-11',
+  sessionCounts: { SCHEDULED: 1, IN_PROGRESS: 1, COMPLETED: 2, CANCELLED: 1 },
+  plannedClassCount: 1,
+  plannedStudentCount: 1,
+  completedClassCount: 1,
+  attendedStudentCount: 1,
+  attendanceCounts: { PRESENT: 2, LATE: 1, ABSENT: 0, EXCUSED: 1 },
+  attendanceRosterCount: 4,
+  attendanceRecordedCount: 4,
+  attendanceCoverageRate: 1,
+  attendanceRate: 1,
+  classes: [{
+    id: 'qa-class-1', code: 'QA-MATH', name: 'QA Toán 5A', completedSessionCount: 2,
+    attendanceCounts: { PRESENT: 2, LATE: 1, ABSENT: 0, EXCUSED: 1 }, attendanceRate: 1,
+    homeworkScoreAverage: 8.5, homeworkScoreCount: 2,
+  }],
+  students: [{
+    id: 'qa-student-1', code: 'QA-S-001', name: 'QA An', completedSessionCount: 2,
+    attendanceCounts: { PRESENT: 2, LATE: 0, ABSENT: 0, EXCUSED: 0 }, attendanceRate: 1,
+    attendanceRosterCount: 2, attendanceRecordedCount: 2, attendanceCoverageRate: 1,
+    homeworkScoreAverage: 9, homeworkScoreCount: 2,
+    classBreakdown: [{
+      classId: 'qa-class-1', classCode: 'QA-MATH', className: 'QA Toán 5A', completedSessionCount: 2,
+      attendanceCounts: { PRESENT: 2, LATE: 0, ABSENT: 0, EXCUSED: 0 }, attendanceRate: 1,
+      attendanceRosterCount: 2, attendanceRecordedCount: 2, attendanceCoverageRate: 1,
+      homeworkScoreAverage: 9, homeworkScoreCount: 2,
+    }],
+  }],
+  classTuitionRates: [{ id: 'qa-rate-class', classId: 'qa-class-1', sessionFee: 250000 }],
+  tuitionClasses: [{
+    id: 'qa-class-1', code: 'QA-MATH', name: 'QA Toán 5A', collectionMode: 'PREPAID', serviceMonthKey: '2026-12',
+    activeStudentCount: 1, sessionFee: 250000, sessionCount: 4, scheduleConfirmed: false,
+    scheduleConfirmedAt: null, provisionalAmount: 750000, amountDue: 0, amountPaid: 0, balance: 0,
+  }],
+  studentFees: [{
+    billingModel: 'CLASS_SESSION', collectionMode: 'PREPAID', serviceMonthKey: '2026-12', isProvisional: true,
+    rateId: 'qa-rate-class', classId: 'qa-class-1', classCode: 'QA-MATH', className: 'QA Toán 5A',
+    studentId: 'qa-student-1', studentCode: 'QA-S-001', studentName: 'QA An', monthlyFee: null,
+    sessionFee: 250000, discountPercent: 10, eligibleSessionCount: 4, billableSessionCount: 3,
+    makeupSessionCount: 1, totalSessionCount: 4, amountDue: 750000, amountPaid: 0, balance: null,
+  }],
+  staffPays: [{
+    rateId: 'qa-rate-staff', classId: 'qa-class-1', classCode: 'QA-MATH', className: 'QA Toán 5A',
+    staffId: 'qa-staff-1', staffCode: 'QA-T-001', staffName: 'QA Giáo viên', sessionCount: 2,
+    sessionFee: 300000, amountDue: 600000, amountPaid: 100000, balance: 500000,
+  }],
+  financeEntries: [{
+    id: 'qa-entry-1', direction: 'INCOME', entry_type: 'TUITION_PAYMENT', category: 'QA Học phí',
+    amount: 250000, transaction_date: '2026-11-15', payment_method: 'CASH',
+    description: '=HYPERLINK("https://qa.invalid")', class_id: 'qa-class-1', student_id: 'qa-student-1',
+    staff_id: null, student_rate_id: null, class_tuition_rate_id: 'qa-rate-class', staff_rate_id: null,
+    classes: { id: 'qa-class-1', code: 'QA-MATH', name: 'QA Toán 5A' },
+    students: { id: 'qa-student-1', student_code: 'QA-S-001', full_name: 'QA An' },
+  }],
+  incomeTotal: 250000,
+  expenseTotal: 100000,
+  financeBalance: 150000,
+  tuitionDueTotal: 0,
+  tuitionPaidTotal: 0,
+  staffDueTotal: 600000,
+  staffPaidTotal: 100000,
+}
+
+function sheetRows(workbook: XLSX.WorkBook, sheetName: string): unknown[][] {
+  return XLSX.utils.sheet_to_json(workbook.Sheets[sheetName]!, { header: 1, raw: true, defval: '' }) as unknown[][]
+}
+
+describe('monthly summary Excel export', () => {
+  it('creates a workbook containing the overview and all five report sections', () => {
+    const workbook = buildMonthlySummaryWorkbook(summary, XLSX)
+
+    expect(workbook.SheetNames).toEqual(['Tổng quan', 'Theo lớp', 'Theo học sinh', 'Học phí', 'Lương', 'Thu chi khác'])
+    expect(sheetRows(workbook, 'Tổng quan').flat()).toContain('2026-11')
+    expect(sheetRows(workbook, 'Theo lớp').flat()).toContain('QA-MATH')
+    expect(sheetRows(workbook, 'Theo học sinh').flat()).toContain('QA An')
+    expect(sheetRows(workbook, 'Theo học sinh').flat()).toContain('QA Toán 5A')
+    expect(sheetRows(workbook, 'Học phí').flat()).toContain('2026-12')
+    expect(sheetRows(workbook, 'Học phí').flat()).toContain('Tạm tính')
+    expect(sheetRows(workbook, 'Lương').flat()).toContain('QA Giáo viên')
+    expect(sheetRows(workbook, 'Thu chi khác').flat()).toContain('QA Học phí')
+  })
+
+  it('keeps money, rates, dates, and user-provided text in safe workbook cells', () => {
+    const workbook = buildMonthlySummaryWorkbook(summary, XLSX)
+    const cashFlow = workbook.Sheets['Thu chi khác']!
+
+    expect(cashFlow.E5).toMatchObject({ t: 's', v: '=HYPERLINK("https://qa.invalid")' })
+    expect(cashFlow.A5).toMatchObject({ t: 's', v: '15/11/2026' })
+    expect(cashFlow.I5).toMatchObject({ t: 'n', v: 250000, z: '#,##0 "₫"' })
+
+    const classSheet = workbook.Sheets['Theo lớp']!
+    expect(classSheet.H5).toMatchObject({ t: 'n', v: 1, z: '0.0%' })
+  })
+
+  it('uses a month-specific, filesystem-safe filename', () => {
+    expect(monthlySummaryExportFilename('2026-11')).toBe('tong-ket-thang-2026-11.xlsx')
+  })
+})

@@ -6,9 +6,11 @@ import AdminMonthlySummaryPage from './AdminMonthlySummaryPage.vue'
 
 const mocks = vi.hoisted(() => ({
   route: { path: '/admin/monthly-summary/learning/classes', query: { month: '2026-11' } as Record<string, string> },
-  router: { replace: vi.fn() },
+  router: { replace: vi.fn(), push: vi.fn() },
   getMonthlyLearningSummary: vi.fn(),
   getMonthlyFinanceSummary: vi.fn(),
+  getMonthlySummary: vi.fn(),
+  downloadMonthlySummaryWorkbook: vi.fn(),
   copyPreviousMonthlyFinanceRates: vi.fn(),
   saveMonthlyClassTuitionRate: vi.fn(),
   saveMonthlyStudentTuitionDiscount: vi.fn(),
@@ -22,6 +24,10 @@ vi.mock('vue-router', () => ({ useRoute: () => mocks.route, useRouter: () => moc
 vi.mock('@/services/data-queries', () => ({
   getMonthlyLearningSummary: mocks.getMonthlyLearningSummary,
   getMonthlyFinanceSummary: mocks.getMonthlyFinanceSummary,
+  getMonthlySummary: mocks.getMonthlySummary,
+}))
+vi.mock('@/modules/admin/utils/monthly-summary-export', () => ({
+  downloadMonthlySummaryWorkbook: mocks.downloadMonthlySummaryWorkbook,
 }))
 vi.mock('@/services/commands', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/services/commands')>(),
@@ -115,8 +121,11 @@ describe('AdminMonthlySummaryPage child screens', () => {
   beforeEach(() => {
     setRoute(monthlySummaryPaths.classes)
     mocks.router.replace.mockReset()
+    mocks.router.push.mockReset()
     mocks.getMonthlyLearningSummary.mockReset().mockImplementation(async (monthKey: string) => summary(monthKey))
     mocks.getMonthlyFinanceSummary.mockReset().mockImplementation(async (monthKey: string) => summary(monthKey))
+    mocks.getMonthlySummary.mockReset().mockImplementation(async (monthKey: string) => summary(monthKey))
+    mocks.downloadMonthlySummaryWorkbook.mockReset().mockResolvedValue(undefined)
     mocks.copyPreviousMonthlyFinanceRates.mockReset().mockResolvedValue({ copied_student_rates: 0, copied_class_tuition_rates: 1, copied_student_discounts: 1, copied_collection_modes: 1, copied_staff_rates: 1 })
     mocks.saveMonthlyClassTuitionRate.mockReset().mockResolvedValue({ saved: true })
     mocks.saveMonthlyStudentTuitionDiscount.mockReset().mockResolvedValue({ saved: true })
@@ -151,6 +160,55 @@ describe('AdminMonthlySummaryPage child screens', () => {
       path: monthlySummaryPaths.classes,
       query: { month: '2026-10' },
     })
+  })
+
+  it('uses two grouped dropdowns and preserves the selected month when navigating', async () => {
+    setRoute(monthlySummaryPaths.students)
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const learningSelect = wrapper.get('#monthly-summary-learning-screen')
+    const financeSelect = wrapper.get('#monthly-summary-finance-screen')
+    expect((learningSelect.element as HTMLSelectElement).value).toBe(monthlySummaryPaths.students)
+    expect((financeSelect.element as HTMLSelectElement).value).toBe('')
+    expect(learningSelect.text()).toContain('Theo lớp')
+    expect(learningSelect.text()).toContain('Theo học sinh')
+    expect(financeSelect.text()).toContain('Học phí')
+    expect(financeSelect.text()).toContain('Lương')
+    expect(financeSelect.text()).toContain('Thu chi khác')
+
+    await financeSelect.setValue(monthlySummaryPaths.cashFlow)
+    expect(mocks.router.push).toHaveBeenCalledWith({
+      path: monthlySummaryPaths.cashFlow,
+      query: { month: '2026-11' },
+    })
+  })
+
+  it('exports the complete selected-month report independently of visible student filters', async () => {
+    setRoute(monthlySummaryPaths.students)
+    const wrapper = mountPage()
+    await flushPromises()
+    await wrapper.get('input[type="search"]').setValue('No matching QA student')
+    expect(wrapper.text()).toContain('Không có dữ liệu học sinh')
+
+    await wrapper.get('[aria-label="Xuất báo cáo Excel"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.getMonthlySummary).toHaveBeenCalledWith('2026-11')
+    expect(mocks.downloadMonthlySummaryWorkbook).toHaveBeenCalledWith(summary('2026-11'))
+    expect(wrapper.text()).toContain('Đã tạo báo cáo Excel tháng 2026-11.')
+  })
+
+  it('reports Excel export errors without claiming that a file was created', async () => {
+    mocks.getMonthlySummary.mockRejectedValueOnce(new Error('QA export failure'))
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await wrapper.get('[aria-label="Xuất báo cáo Excel"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.downloadMonthlySummaryWorkbook).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('Không xuất được báo cáo Excel')
   })
 
   it('filters student charts by class and student name', async () => {
