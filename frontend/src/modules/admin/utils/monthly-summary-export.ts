@@ -1,5 +1,5 @@
 import { getBusinessDateKey } from '@/shared/utils/session-calendar'
-import { summarizeMonthlyExpenses, type MonthlyFinanceEntry, type MonthlySummary } from '@/shared/utils/monthly-summary'
+import { summarizeMonthlyExpenses, summarizeMonthlyFinancialEstimate, type MonthlyFinanceEntry, type MonthlySummary } from '@/shared/utils/monthly-summary'
 
 const CURRENCY_FORMAT = '#,##0 "₫"'
 const PERCENT_FORMAT = '0.0%'
@@ -266,6 +266,75 @@ function createCashFlowRows(summary: MonthlySummary): { rows: ExportCell[][]; fo
   return { rows, formats }
 }
 
+function createEstimateRows(summary: MonthlySummary): { rows: ExportCell[][]; formats: CellFormat[] } {
+  const estimate = summarizeMonthlyFinancialEstimate(summary)
+  const rows: ExportCell[][] = [
+    ['TẠM TÍNH CUỐI KỲ'],
+    ['Tháng chọn', summary.monthKey],
+    ['Thu dự kiến', estimate.incomeTotal],
+    ['Chi dự kiến', estimate.expenseTotal],
+    ['Còn lại dự kiến', estimate.netTotal ?? 'Chưa đủ dữ liệu'],
+    ['Học phí dự kiến', estimate.tuitionTotal],
+    ['Học phí thu trước chưa chốt', estimate.provisionalTuitionTotal],
+    ['Lương dự kiến', estimate.staffTotal],
+    ['Thu thủ công đã ghi', estimate.otherIncomeTotal],
+    ['Chi thủ công đã ghi', estimate.otherExpenseTotal],
+    ['Tình trạng', estimate.isComplete ? 'Đủ dữ liệu' : 'Chưa đầy đủ'],
+    ['Ghi chú', 'Dự báo học phí và lương dùng lịch buổi cùng mức giá hiện có. Thu/chi thủ công lấy theo tháng giao dịch. Không cộng lại giao dịch thu học phí hoặc trả lương.'],
+    [],
+    ['CHI TIẾT HỌC PHÍ DỰ KIẾN'],
+    ['Kỳ dịch vụ', 'Mã lớp', 'Lớp', 'Mã học sinh', 'Học sinh', 'Phương thức thu', 'Buổi đủ điều kiện', 'Buổi tính phí', 'Buổi được bù', 'Học phí/tháng', 'Giá/buổi', 'Giảm giá', 'Tạm tính', 'Trạng thái'],
+  ]
+  const formats: CellFormat[] = []
+  rows.forEach((row, rowIndex) => {
+    if (rowIndex >= 2 && rowIndex <= 9 && typeof row[1] === 'number') {
+      formats.push({ row: rowIndex, column: 1, numberFormat: CURRENCY_FORMAT })
+    }
+  })
+  for (const fee of estimate.tuitionRows) {
+    const row = rows.length
+    rows.push([
+      fee.serviceMonthKey, fee.classCode || '', fee.className, fee.studentCode || '', fee.studentName,
+      collectionModeLabel(fee.collectionMode), fee.eligibleSessionCount, fee.billableSessionCount, fee.makeupSessionCount,
+      fee.monthlyFee, fee.sessionFee, fee.discountPercent / 100, fee.amount,
+      fee.amount === null ? 'Thiếu mức học phí' : fee.isProvisional ? 'Lịch thu trước chưa chốt' : 'Dự kiến',
+    ])
+    formats.push({ row, column: 11, numberFormat: PERCENT_FORMAT })
+    for (const column of [9, 10, 12]) formats.push({ row, column, numberFormat: CURRENCY_FORMAT })
+  }
+
+  rows.push([], ['CHI TIẾT LƯƠNG DỰ KIẾN'])
+  rows.push(['Mã lớp', 'Lớp', 'Mã nhân sự', 'Nhân sự', 'Buổi hoàn tất', 'Buổi dự kiến', 'Lương/buổi', 'Lương dự kiến', 'Trạng thái'])
+  for (const pay of estimate.staffRows) {
+    const row = rows.length
+    rows.push([
+      pay.classCode || '', pay.className, pay.staffCode || '', pay.staffName, pay.sessionCount,
+      pay.forecastSessionCount, pay.sessionFee, pay.forecastAmount,
+      pay.forecastAmount === null ? 'Thiếu mức lương/buổi' : 'Dự kiến',
+    ])
+    for (const column of [6, 7]) formats.push({ row, column, numberFormat: CURRENCY_FORMAT })
+  }
+
+  rows.push([], ['THU CHI THỦ CÔNG ĐÃ GHI'])
+  rows.push(['Ngày giao dịch', 'Loại', 'Danh mục', 'Nội dung', 'Số tiền', 'Hình thức'])
+  for (const entry of [...estimate.otherIncomeEntries, ...estimate.otherExpenseEntries]) {
+    const row = rows.length
+    rows.push([
+      exportDate(entry.transaction_date), entry.direction === 'INCOME' ? 'Thu' : 'Chi', entry.category,
+      entry.description || '', Number(entry.amount), paymentMethodLabel(entry.payment_method),
+    ])
+    formats.push({ row, column: 4, numberFormat: CURRENCY_FORMAT })
+  }
+
+  rows.push([], ['TỶ TRỌNG CHI PHÍ DỰ KIẾN', 'Số tiền', 'Tỷ trọng'])
+  for (const expense of estimate.expenseBreakdown) {
+    const row = rows.length
+    rows.push([expense.category, expense.amount, expense.share])
+    formats.push({ row, column: 1, numberFormat: CURRENCY_FORMAT }, { row, column: 2, numberFormat: PERCENT_FORMAT })
+  }
+  return { rows, formats }
+}
+
 function addWorksheet(
   xlsx: typeof import('xlsx'),
   workbook: import('xlsx').WorkBook,
@@ -306,6 +375,8 @@ export function buildMonthlySummaryWorkbook(summary: MonthlySummary, xlsx: typeo
   addWorksheet(xlsx, workbook, 'Lương', staff.rows, [18, 30, 18, 30, 18, 20, 20, 20, 20, 24], staff.formats)
   const cashFlow = createCashFlowRows(summary)
   addWorksheet(xlsx, workbook, 'Thu chi khác', cashFlow.rows, [16, 14, 22, 24, 40, 30, 30, 30, 20, 20], cashFlow.formats)
+  const estimate = createEstimateRows(summary)
+  addWorksheet(xlsx, workbook, 'Tạm tính', estimate.rows, [16, 18, 30, 18, 28, 20, 20, 18, 18, 20, 18, 14, 20, 26], estimate.formats)
   workbook.Props = { Title: `Tổng kết tháng ${summary.monthKey}`, Subject: 'Báo cáo tổng kết HVC_EDU' }
   return workbook
 }

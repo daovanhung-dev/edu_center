@@ -148,6 +148,28 @@ export interface MonthlySummaryStudentFee {
   balance: number | null
 }
 
+export interface MonthlySummaryTuitionEstimate {
+  billingModel: 'MONTHLY' | 'CLASS_SESSION'
+  collectionMode: TuitionCollectionMode
+  serviceMonthKey: string
+  isProvisional: boolean
+  scheduleConfirmed: boolean
+  classId: string
+  classCode: string | null
+  className: string
+  studentId: string
+  studentCode: string | null
+  studentName: string
+  monthlyFee: number | null
+  sessionFee: number | null
+  discountPercent: number
+  eligibleSessionCount: number
+  billableSessionCount: number
+  makeupSessionCount: number
+  totalSessionCount: number
+  amount: number | null
+}
+
 export interface MonthlySummaryTuitionClass {
   id: string
   code: string | null
@@ -174,8 +196,10 @@ export interface MonthlySummaryStaffPay {
   staffCode: string | null
   staffName: string
   sessionCount: number
+  forecastSessionCount: number
   sessionFee: number | null
   amountDue: number | null
+  forecastAmount: number | null
   amountPaid: number
   balance: number | null
 }
@@ -232,6 +256,7 @@ export interface MonthlySummary {
   classTuitionRates: Array<{ id: string; classId: string; sessionFee: number }>
   tuitionClasses: MonthlySummaryTuitionClass[]
   studentFees: MonthlySummaryStudentFee[]
+  tuitionEstimates: MonthlySummaryTuitionEstimate[]
   staffPays: MonthlySummaryStaffPay[]
   staffSessions: MonthlySummaryStaffSession[]
   financeEntries: MonthlyFinanceEntry[]
@@ -580,6 +605,7 @@ export function buildMonthlySummary(
     classId,
     usesClassSessionTuition ? (settingByClass.get(classId)?.collection_mode ?? 'POSTPAID') : 'POSTPAID',
   ] as const))
+  const tuitionEstimates: MonthlySummaryTuitionEstimate[] = []
   const studentFees = memberships
     .filter((membership) => activeStudentMembership(membership))
     .filter((membership, index, all) => all.findIndex((candidate) =>
@@ -602,7 +628,14 @@ export function buildMonthlySummary(
       const serviceRoster = isPrepaid ? tuitionNextRosterRows : rosterRows
       const sessionStatus = isPrepaid ? 'ANY_NOT_CANCELLED' as const : usesClassSessionTuition ? 'COMPLETED' as const : 'ANY_NOT_CANCELLED' as const
       const studentSessionIds = getQualifyingStudentSessions(classId, studentId, serviceSessions, serviceRoster, sessionStatus)
-      if (studentSessionIds.size === 0) return []
+      const forecastSessions = usesClassSessionTuition && !isPrepaid
+        ? sessions.filter((session) => session.status !== 'CANCELLED')
+        : serviceSessions
+      const forecastRoster = isPrepaid ? tuitionNextRosterRows : rosterRows
+      const forecastSessionIds = usesClassSessionTuition && !isPrepaid
+        ? getQualifyingStudentSessions(classId, studentId, forecastSessions, forecastRoster, 'ANY_NOT_CANCELLED')
+        : studentSessionIds
+      if (studentSessionIds.size === 0 && forecastSessionIds.size === 0) return []
       const discountPercent = usesClassSessionTuition
         ? (discountByStudentKey.get(`${classId}:${studentId}`) ?? 0)
         : 0
@@ -626,6 +659,17 @@ export function buildMonthlySummary(
       const classTuitionRate = usesClassSessionTuition ? classTuitionRateByClass.get(classId) : undefined
       const monthlyFee = monthlyRate ? Number(monthlyRate.monthly_fee) : null
       const sessionFee = classTuitionRate ? Number(classTuitionRate.session_fee) : null
+      const forecastBillableSessionCount = Math.max(0, forecastSessionIds.size - makeupSessionCount)
+      const forecastAmount = usesClassSessionTuition
+        ? sessionFee === null
+          ? null
+          : calculateDiscountedSessionTuition(sessionFee, forecastBillableSessionCount, discountPercent)
+        : monthlyFee === null
+          ? null
+          : (() => {
+              const classSessions = sessions.filter((session) => session.class_id === classId && session.status !== 'CANCELLED')
+              return classSessions.length ? Math.round(monthlyFee * forecastSessionIds.size / classSessions.length) : 0
+            })()
       const amountDue = usesClassSessionTuition
         ? sessionFee === null
           ? null
@@ -642,6 +686,31 @@ export function buildMonthlySummary(
       const scheduleConfirmed = !isPrepaid || Boolean(settingByClass.get(classId)?.schedule_confirmed_at)
       const isProvisional = isPrepaid && !scheduleConfirmed
       const totalSessionCount = new Set(serviceSessions.filter((session) => session.class_id === classId).map((session) => session.id)).size
+      const forecastTotalSessionCount = new Set(forecastSessions.filter((session) => session.class_id === classId).map((session) => session.id)).size
+      if (forecastSessionIds.size > 0) {
+        tuitionEstimates.push({
+          billingModel: usesClassSessionTuition ? 'CLASS_SESSION' : 'MONTHLY',
+          collectionMode,
+          serviceMonthKey,
+          isProvisional,
+          scheduleConfirmed,
+          classId,
+          classCode: classInfo.code,
+          className: classInfo.name,
+          studentId,
+          studentCode: studentInfo?.student_code ?? null,
+          studentName: studentInfo?.full_name ?? 'Học sinh',
+          monthlyFee,
+          sessionFee,
+          discountPercent,
+          eligibleSessionCount: forecastSessionIds.size,
+          billableSessionCount: forecastBillableSessionCount,
+          makeupSessionCount,
+          totalSessionCount: forecastTotalSessionCount,
+          amount: forecastAmount,
+        })
+      }
+      if (studentSessionIds.size === 0) return []
       return [{
         billingModel: usesClassSessionTuition ? 'CLASS_SESSION' as const : 'MONTHLY' as const,
         collectionMode,
@@ -667,6 +736,7 @@ export function buildMonthlySummary(
       }]
     })
     .sort((left, right) => `${left.classCode ?? ''}:${left.studentName}`.localeCompare(`${right.classCode ?? ''}:${right.studentName}`, 'vi'))
+  tuitionEstimates.sort((left, right) => `${left.classCode ?? ''}:${left.studentName}`.localeCompare(`${right.classCode ?? ''}:${right.studentName}`, 'vi'))
 
   const tuitionClasses = [...tuitionClassIds].map((classId) => {
     const setting = settingByClass.get(classId)
@@ -754,8 +824,10 @@ export function buildMonthlySummary(
         staffCode: pair.staff?.staff_code ?? null,
         staffName: pair.staff?.full_name ?? 'Nhân sự',
         sessionCount: pair.completedSessions.size,
+        forecastSessionCount: pair.assignedSessions.size,
         sessionFee,
         amountDue,
+        forecastAmount: sessionFee === null ? null : sessionFee * pair.assignedSessions.size,
         amountPaid,
         balance: amountDue === null ? null : Math.max(0, amountDue - amountPaid),
       }
@@ -784,6 +856,7 @@ export function buildMonthlySummary(
     classTuitionRates: summaryClassTuitionRates,
     tuitionClasses,
     studentFees,
+    tuitionEstimates,
     staffPays,
     staffSessions: staffSessions.sort((left, right) => left.scheduledStartAt.localeCompare(right.scheduledStartAt)
       || left.className.localeCompare(right.className, 'vi')
@@ -818,4 +891,80 @@ export function summarizeMonthlyExpenses(entries: readonly MonthlyFinanceEntry[]
   return [...totals.entries()]
     .map(([category, amount]) => ({ category, amount, share: total > 0 ? amount / total : 0 }))
     .sort((left, right) => right.amount - left.amount || left.category.localeCompare(right.category, 'vi'))
+}
+
+export interface MonthlySummaryFinancialEstimate {
+  tuitionRows: MonthlySummaryTuitionEstimate[]
+  staffRows: MonthlySummaryStaffPay[]
+  otherIncomeEntries: MonthlyFinanceEntry[]
+  otherExpenseEntries: MonthlyFinanceEntry[]
+  tuitionTotal: number
+  provisionalTuitionTotal: number
+  missingTuitionRateCount: number
+  unconfirmedPrepaidClassCount: number
+  staffTotal: number
+  missingStaffRateCount: number
+  otherIncomeTotal: number
+  otherExpenseTotal: number
+  incomeTotal: number
+  expenseTotal: number
+  netTotal: number | null
+  isComplete: boolean
+  expenseBreakdown: MonthlyExpenseCategorySummary[]
+}
+
+export function summarizeMonthlyFinancialEstimate(summary: Pick<MonthlySummary, 'tuitionEstimates' | 'staffPays' | 'financeEntries'>): MonthlySummaryFinancialEstimate {
+  const tuitionRows = summary.tuitionEstimates
+  const staffRows = summary.staffPays.filter((row) => row.forecastSessionCount > 0)
+  const otherEntries = summary.financeEntries.filter((entry) => !entry.archived_at && entry.entry_type === 'MANUAL')
+  const otherIncomeEntries = otherEntries.filter((entry) => entry.direction === 'INCOME')
+  const otherExpenseEntries = otherEntries.filter((entry) => entry.direction === 'EXPENSE')
+  const missingTuitionRateCount = tuitionRows.filter((row) => row.amount === null).length
+  const unconfirmedPrepaidClassCount = new Set(tuitionRows
+    .filter((row) => row.isProvisional)
+    .map((row) => row.classId)).size
+  const missingStaffRateCount = staffRows.filter((row) => row.forecastAmount === null).length
+  const tuitionTotal = tuitionRows
+    .filter((row) => !row.isProvisional && row.amount !== null)
+    .reduce((total, row) => total + (row.amount ?? 0), 0)
+  const provisionalTuitionTotal = tuitionRows
+    .filter((row) => row.isProvisional && row.amount !== null)
+    .reduce((total, row) => total + (row.amount ?? 0), 0)
+  const staffTotal = staffRows.reduce((total, row) => total + (row.forecastAmount ?? 0), 0)
+  const otherIncomeTotal = otherIncomeEntries.reduce((total, entry) => total + Number(entry.amount), 0)
+  const otherExpenseTotal = otherExpenseEntries.reduce((total, entry) => total + Number(entry.amount), 0)
+  const expenseTotals = new Map<string, number>()
+  if (staffTotal > 0) expenseTotals.set('Lương dự kiến', staffTotal)
+  for (const entry of otherExpenseEntries) {
+    const category = entry.category.trim() || 'Chưa phân loại'
+    expenseTotals.set(category, (expenseTotals.get(category) ?? 0) + Number(entry.amount))
+  }
+  const knownExpenseTotal = [...expenseTotals.values()].reduce((total, amount) => total + amount, 0)
+  const expenseBreakdown = [...expenseTotals.entries()]
+    .map(([category, amount]) => ({ category, amount, share: knownExpenseTotal > 0 ? amount / knownExpenseTotal : 0 }))
+    .sort((left, right) => right.amount - left.amount || left.category.localeCompare(right.category, 'vi'))
+  const isComplete = missingTuitionRateCount === 0
+    && unconfirmedPrepaidClassCount === 0
+    && missingStaffRateCount === 0
+  const incomeTotal = tuitionTotal + otherIncomeTotal
+  const expenseTotal = staffTotal + otherExpenseTotal
+  return {
+    tuitionRows,
+    staffRows,
+    otherIncomeEntries,
+    otherExpenseEntries,
+    tuitionTotal,
+    provisionalTuitionTotal,
+    missingTuitionRateCount,
+    unconfirmedPrepaidClassCount,
+    staffTotal,
+    missingStaffRateCount,
+    otherIncomeTotal,
+    otherExpenseTotal,
+    incomeTotal,
+    expenseTotal,
+    netTotal: isComplete ? incomeTotal - expenseTotal : null,
+    isComplete,
+    expenseBreakdown,
+  }
 }

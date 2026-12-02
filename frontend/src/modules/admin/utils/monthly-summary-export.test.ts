@@ -46,10 +46,16 @@ const summary: MonthlySummary = {
     sessionFee: 250000, discountPercent: 10, eligibleSessionCount: 4, billableSessionCount: 3,
     makeupSessionCount: 1, totalSessionCount: 4, amountDue: 750000, amountPaid: 0, balance: null,
   }],
+  tuitionEstimates: [{
+    billingModel: 'CLASS_SESSION', collectionMode: 'PREPAID', serviceMonthKey: '2026-12', isProvisional: true, scheduleConfirmed: false,
+    classId: 'qa-class-1', classCode: 'QA-MATH', className: 'QA Toán 5A', studentId: 'qa-student-1', studentCode: 'QA-S-001', studentName: 'QA An',
+    monthlyFee: null, sessionFee: 250000, discountPercent: 10, eligibleSessionCount: 4, billableSessionCount: 3,
+    makeupSessionCount: 1, totalSessionCount: 4, amount: 675000,
+  }],
   staffPays: [{
     rateId: 'qa-rate-staff', classId: 'qa-class-1', classCode: 'QA-MATH', className: 'QA Toán 5A',
-    staffId: 'qa-staff-1', staffCode: 'QA-T-001', staffName: 'QA Giáo viên', sessionCount: 2,
-    sessionFee: 300000, amountDue: 600000, amountPaid: 100000, balance: 500000,
+    staffId: 'qa-staff-1', staffCode: 'QA-T-001', staffName: 'QA Giáo viên', sessionCount: 2, forecastSessionCount: 3,
+    sessionFee: 300000, amountDue: 600000, forecastAmount: 900000, amountPaid: 100000, balance: 500000,
   }],
   staffSessions: [
     { sessionId: 'qa-session-completed', classId: 'qa-class-1', classCode: 'QA-MATH', className: 'QA Toán 5A', status: 'COMPLETED', scheduledStartAt: '2026-11-15T10:00:00+07:00', scheduledEndAt: '2026-11-15T11:00:00+07:00', staffId: 'qa-staff-1', staffCode: 'QA-T-001', staffName: 'QA Giáo viên', assignmentRole: 'TEACHER' },
@@ -82,10 +88,10 @@ function sheetRows(workbook: XLSX.WorkBook, sheetName: string): unknown[][] {
 }
 
 describe('monthly summary Excel export', () => {
-  it('creates a workbook containing the overview and all five report sections', () => {
+  it('creates a workbook containing the overview, all report sections and the financial estimate', () => {
     const workbook = buildMonthlySummaryWorkbook(summary, XLSX)
 
-    expect(workbook.SheetNames).toEqual(['Tổng quan', 'Theo lớp', 'Theo học sinh', 'Học phí', 'Lương', 'Thu chi khác'])
+    expect(workbook.SheetNames).toEqual(['Tổng quan', 'Theo lớp', 'Theo học sinh', 'Học phí', 'Lương', 'Thu chi khác', 'Tạm tính'])
     expect(sheetRows(workbook, 'Tổng quan').flat()).toContain('2026-11')
     expect(sheetRows(workbook, 'Theo lớp').flat()).toContain('QA-MATH')
     expect(sheetRows(workbook, 'Theo học sinh').flat()).toContain('QA An')
@@ -96,6 +102,15 @@ describe('monthly summary Excel export', () => {
     expect(sheetRows(workbook, 'Thu chi khác').flat()).toContain('QA Học phí')
     const expenseRow = sheetRows(workbook, 'Tổng quan').find((row) => row[0] === 'Chi phí vận hành')
     expect(expenseRow).toEqual(['Chi phí vận hành', 100000, 1])
+    const estimateRows = sheetRows(workbook, 'Tạm tính')
+    expect(estimateRows.flat()).toContain('TẠM TÍNH CUỐI KỲ')
+    expect(estimateRows.flat()).toContain('Chưa đủ dữ liệu')
+    expect(estimateRows.flat()).toContain('Lịch thu trước chưa chốt')
+    expect(estimateRows.flat()).toContain('QA Giáo viên')
+    expect(workbook.Sheets['Tạm tính']?.B3).toMatchObject({ t: 'n', v: 0, z: '#,##0 "₫"' })
+    const payrollRows = estimateRows.filter((row) => row[0] === 'Lương dự kiến')
+    expect(payrollRows[0]?.slice(0, 2)).toEqual(['Lương dự kiến', 900000])
+    expect(payrollRows[payrollRows.length - 1]?.slice(0, 3)).toEqual(['Lương dự kiến', 900000, 0.9])
   })
 
   it('keeps money, rates, dates, and user-provided text in safe workbook cells', () => {

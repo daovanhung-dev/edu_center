@@ -23,7 +23,7 @@ import { downloadMonthlyStaffPayPng, downloadMonthlyStaffPayWorkbook, type Month
 import { groupMonthlyStaffCalendar, groupMonthlyStaffPays } from '@/modules/admin/utils/monthly-staff-pay'
 import { normalizeAppError } from '@/shared/utils/errors'
 import { formatBusinessDate, getBusinessDateKey, getMonthGridDateKeys, formatBusinessMonth, shiftCalendarMonth } from '@/shared/utils/session-calendar'
-import { summarizeMonthlyExpenses } from '@/shared/utils/monthly-summary'
+import { summarizeMonthlyExpenses, summarizeMonthlyFinancialEstimate } from '@/shared/utils/monthly-summary'
 import { monthlySummaryPaths, monthlySummaryScreens } from '@/modules/admin/monthly-summary-routes'
 
 const sessionStatuses: Array<{ key: SessionStatus; label: string; color: string }> = [
@@ -66,7 +66,7 @@ const screen = computed<MonthlyScreen>(() => {
 const screenHeading = computed(() => ({
   'learning-class': { title: 'Tình hình học tập theo lớp', description: 'Theo dõi buổi học, chuyên cần và điểm BTVN từng lớp.' },
   'learning-student': { title: 'Tình hình học tập theo học sinh', description: 'So sánh chuyên cần và điểm BTVN theo từng học sinh.' },
-  'finance-overview': { title: 'Tổng quan kế toán', description: 'Tổng hợp dòng tiền thực tế, công nợ theo kỳ dịch vụ và chi tiết giao dịch.' },
+  'finance-overview': { title: 'Tổng quan kế toán', description: 'Tổng hợp dòng tiền thực tế, tạm tính thu chi đến cuối kỳ, công nợ và giao dịch.' },
   'finance-tuition': { title: 'Học phí', description: 'Quản lý mức thu, thanh toán và công nợ học phí trong tháng.' },
   'finance-staff': { title: 'Lương', description: 'Theo dõi số buổi, mức trả và thanh toán theo nhân sự, lớp.' },
   'finance-cash': { title: 'Thu chi khác', description: 'Ghi nhận và xem các khoản thu chi thực tế trong tháng.' },
@@ -153,6 +153,7 @@ const staffCalendarWeeks = computed(() => {
   return Array.from({ length: days.length / 7 }, (_, index) => days.slice(index * 7, index * 7 + 7))
 })
 const expenseBreakdown = computed(() => summarizeMonthlyExpenses(summary.value?.financeEntries ?? []))
+const financialEstimate = computed(() => summary.value ? summarizeMonthlyFinancialEstimate(summary.value) : null)
 const studentCharts = computed(() => {
   const search = studentSearch.value.trim().toLocaleLowerCase('vi')
   return (summary.value?.students ?? []).flatMap((student) => {
@@ -885,6 +886,112 @@ onBeforeUnmount(() => { requestVersion += 1 })
           <p v-if="missingStaffRateCount" class="monthly-summary-missing-note">Có {{ missingStaffRateCount }} mức lương/buổi chưa nhập; tổng lương theo kỳ hiện chỉ phản ánh các dòng đã đủ mức.</p>
         </section>
 
+        <section v-if="financialEstimate" class="monthly-summary-panel" aria-labelledby="monthly-summary-estimate-title">
+          <div class="monthly-summary-section-heading">
+            <div><p class="monthly-summary-eyebrow">Ước lượng đến cuối kỳ</p><h2 id="monthly-summary-estimate-title">Tạm tính · {{ selectedMonthLabel }}</h2></div>
+          </div>
+          <div class="monthly-summary-cash-grid monthly-summary-cash-grid--three">
+            <article>
+              <span>Thu dự kiến</span><strong>{{ formatMoney(financialEstimate.incomeTotal) }}</strong>
+              <small>Học phí {{ formatMoney(financialEstimate.tuitionTotal) }} · Thu khác đã ghi {{ formatMoney(financialEstimate.otherIncomeTotal) }}</small>
+            </article>
+            <article>
+              <span>Chi dự kiến</span><strong>{{ formatMoney(financialEstimate.expenseTotal) }}</strong>
+              <small>Lương {{ formatMoney(financialEstimate.staffTotal) }} · Chi khác đã ghi {{ formatMoney(financialEstimate.otherExpenseTotal) }}</small>
+            </article>
+            <article>
+              <span>Còn lại dự kiến</span>
+              <strong :class="{ 'monthly-summary-negative': financialEstimate.netTotal !== null && financialEstimate.netTotal < 0 }">{{ formatMoney(financialEstimate.netTotal) }}</strong>
+              <small>{{ financialEstimate.isComplete ? 'Thu dự kiến trừ chi dự kiến' : 'Chưa đủ dữ liệu để tính số ròng' }}</small>
+            </article>
+          </div>
+          <p class="monthly-summary-footnote">Học phí và lương tính theo lịch buổi hiện có cùng mức giá đã nhập; lớp thu trước được gắn với kỳ dịch vụ tháng kế tiếp. Thu chi thủ công lấy theo tháng giao dịch. Giao dịch thu học phí/trả lương đã được tính trong mức phí dự kiến và không cộng lần hai; khoản chưa ghi nhận không được ước đoán.</p>
+          <p v-if="!financialEstimate.isComplete" class="monthly-summary-missing-note">
+            Ước tính chưa đầy đủ
+            <span v-if="financialEstimate.missingTuitionRateCount">· thiếu mức học phí của {{ financialEstimate.missingTuitionRateCount }} học sinh</span>
+            <span v-if="financialEstimate.missingStaffRateCount">· thiếu mức lương của {{ financialEstimate.missingStaffRateCount }} nhân sự/lớp</span>
+            <span v-if="financialEstimate.unconfirmedPrepaidClassCount">· {{ financialEstimate.unconfirmedPrepaidClassCount }} lớp thu trước chưa chốt lịch; khoản này chưa cộng vào thu dự kiến</span>
+            <span v-if="financialEstimate.unconfirmedPrepaidClassCount && financialEstimate.provisionalTuitionTotal > 0">· Giá trị tạm tính hiện có {{ formatMoney(financialEstimate.provisionalTuitionTotal) }}</span>
+          </p>
+
+          <div class="monthly-summary-expense-breakdown" aria-labelledby="monthly-summary-estimate-expenses-title">
+            <div class="monthly-summary-section-heading"><div><p class="monthly-summary-eyebrow">Chi phí đã biết</p><h3 id="monthly-summary-estimate-expenses-title">Tỷ trọng chi dự kiến</h3></div><span class="monthly-summary-section-note">Trên tổng chi đã tính</span></div>
+            <div class="monthly-summary-table-wrap">
+              <table class="monthly-summary-table">
+                <thead><tr><th>Danh mục</th><th>Số tiền</th><th>Tỷ trọng chi</th></tr></thead>
+                <tbody>
+                  <tr v-for="row in financialEstimate.expenseBreakdown" :key="`estimate-expense-share:${row.category}`">
+                    <td data-label="Danh mục">{{ row.category }}</td><td data-label="Số tiền">{{ formatMoney(row.amount) }}</td>
+                    <td data-label="Tỷ trọng chi"><div class="monthly-summary-expense-share"><span class="monthly-summary-expense-share__track"><span :style="{ width: `${row.share * 100}%` }"></span></span><strong>{{ formatRate(row.share) }}</strong></div></td>
+                  </tr>
+                  <tr v-if="!financialEstimate.expenseBreakdown.length"><td colspan="3" class="monthly-summary-table-empty">Chưa có chi phí theo lịch buổi hoặc khoản chi thủ công đã ghi.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="monthly-summary-estimate-detail">
+            <div class="monthly-summary-section-heading"><div><p class="monthly-summary-eyebrow">Theo học sinh và lớp</p><h3>Học phí dự kiến</h3></div><span class="monthly-summary-section-note">{{ financialEstimate.tuitionRows.length }} dòng</span></div>
+            <div class="monthly-summary-table-wrap">
+              <table class="monthly-summary-table">
+                <thead><tr><th>Kỳ dịch vụ</th><th>Lớp</th><th>Học sinh</th><th>Loại thu</th><th>Buổi đủ điều kiện</th><th>Buổi tính phí</th><th>Buổi bù</th><th>Mức phí</th><th>Giảm giá</th><th>Tạm tính</th><th>Trạng thái</th></tr></thead>
+                <tbody>
+                  <tr v-for="row in financialEstimate.tuitionRows" :key="`estimate-tuition:${row.classId}:${row.studentId}`">
+                    <td data-label="Kỳ dịch vụ">{{ formatBusinessMonth(`${row.serviceMonthKey}-01`) }}</td>
+                    <td data-label="Lớp">{{ row.classCode || row.className }}</td>
+                    <td data-label="Học sinh">{{ row.studentName }}</td>
+                    <td data-label="Loại thu">{{ row.collectionMode === 'PREPAID' ? 'Thu trước' : 'Thu sau' }}</td>
+                    <td data-label="Buổi đủ điều kiện">{{ row.eligibleSessionCount }}</td>
+                    <td data-label="Buổi tính phí">{{ row.billableSessionCount }}</td>
+                    <td data-label="Buổi bù">{{ row.makeupSessionCount }}</td>
+                    <td data-label="Mức phí">{{ formatMoney(row.billingModel === 'MONTHLY' ? row.monthlyFee : row.sessionFee) }}{{ row.billingModel === 'MONTHLY' ? ' / tháng' : ' / buổi' }}</td>
+                    <td data-label="Giảm giá">{{ row.discountPercent }}%</td>
+                    <td data-label="Tạm tính">{{ formatMoney(row.amount) }}</td>
+                    <td data-label="Trạng thái">{{ row.amount === null ? 'Thiếu mức học phí' : row.isProvisional ? 'Lịch thu trước chưa chốt' : 'Dự kiến' }}</td>
+                  </tr>
+                  <tr v-if="!financialEstimate.tuitionRows.length"><td colspan="11" class="monthly-summary-table-empty">Chưa có học sinh đủ điều kiện tính học phí từ lịch hiện có.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="monthly-summary-estimate-detail">
+            <div class="monthly-summary-section-heading"><div><p class="monthly-summary-eyebrow">Theo nhân sự và lớp</p><h3>Lương dự kiến</h3></div><span class="monthly-summary-section-note">{{ financialEstimate.staffRows.length }} dòng</span></div>
+            <div class="monthly-summary-table-wrap">
+              <table class="monthly-summary-table">
+                <thead><tr><th>Lớp</th><th>Nhân sự</th><th>Buổi hoàn tất</th><th>Buổi đang lên lịch</th><th>Lương/buổi</th><th>Tạm tính</th><th>Trạng thái</th></tr></thead>
+                <tbody>
+                  <tr v-for="row in financialEstimate.staffRows" :key="`estimate-staff:${staffKey(row)}`">
+                    <td data-label="Lớp">{{ row.classCode || row.className }}</td><td data-label="Nhân sự">{{ row.staffName }}</td>
+                    <td data-label="Buổi hoàn tất">{{ row.sessionCount }}</td><td data-label="Buổi đang lên lịch">{{ row.forecastSessionCount - row.sessionCount }}</td>
+                    <td data-label="Lương/buổi">{{ formatMoney(row.sessionFee) }}</td><td data-label="Tạm tính">{{ formatMoney(row.forecastAmount) }}</td>
+                    <td data-label="Trạng thái">{{ row.forecastAmount === null ? 'Thiếu mức lương/buổi' : 'Dự kiến' }}</td>
+                  </tr>
+                  <tr v-if="!financialEstimate.staffRows.length"><td colspan="7" class="monthly-summary-table-empty">Chưa có nhân sự được phân công trong các buổi hiện có.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="monthly-summary-estimate-detail">
+            <div class="monthly-summary-section-heading"><div><p class="monthly-summary-eyebrow">Các khoản khác đã ghi</p><h3>Thu chi thủ công được tính vào tạm tính</h3></div><span class="monthly-summary-section-note">{{ financialEstimate.otherIncomeEntries.length + financialEstimate.otherExpenseEntries.length }} khoản</span></div>
+            <div class="monthly-summary-table-wrap">
+              <table class="monthly-summary-table">
+                <thead><tr><th>Ngày giao dịch</th><th>Loại</th><th>Danh mục</th><th>Nội dung</th><th>Số tiền</th></tr></thead>
+                <tbody>
+                  <tr v-for="entry in [...financialEstimate.otherIncomeEntries, ...financialEstimate.otherExpenseEntries]" :key="`estimate-manual:${entry.id}`">
+                    <td data-label="Ngày giao dịch">{{ formatBusinessDate(entry.transaction_date) }}</td>
+                    <td data-label="Loại"><span class="monthly-summary-direction" :class="`monthly-summary-direction--${entry.direction.toLowerCase()}`">{{ entry.direction === 'INCOME' ? 'Thu' : 'Chi' }}</span></td>
+                    <td data-label="Danh mục">{{ entry.category }}</td><td data-label="Nội dung">{{ entry.description || '—' }}</td>
+                    <td data-label="Số tiền">{{ formatMoney(Number(entry.amount)) }}</td>
+                  </tr>
+                  <tr v-if="!financialEstimate.otherIncomeEntries.length && !financialEstimate.otherExpenseEntries.length"><td colspan="5" class="monthly-summary-table-empty">Chưa có khoản thu chi thủ công được ghi trong tháng.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
         <section class="monthly-summary-panel" aria-labelledby="monthly-summary-obligations-title">
           <div class="monthly-summary-section-heading">
             <div><p class="monthly-summary-eyebrow">Kỳ dịch vụ {{ selectedMonthLabel }}</p><h2 id="monthly-summary-obligations-title">Học phí và tiền công theo kỳ</h2></div>
@@ -1302,6 +1409,9 @@ onBeforeUnmount(() => { requestVersion += 1 })
 .monthly-summary-expense-breakdown { margin-top: 20px; border-top: 1px solid var(--color-border); padding-top: 16px; }
 .monthly-summary-expense-breakdown .monthly-summary-section-heading { margin-bottom: 8px; }
 .monthly-summary-expense-breakdown h3 { margin: 0; font-size: 1rem; }
+.monthly-summary-estimate-detail { margin-top: 20px; border-top: 1px solid var(--color-border); padding-top: 16px; }
+.monthly-summary-estimate-detail .monthly-summary-section-heading { margin-bottom: 8px; }
+.monthly-summary-estimate-detail h3 { margin: 0; font-size: 1rem; }
 .monthly-summary-expense-share { display: grid; grid-template-columns: minmax(90px, 220px) 54px; align-items: center; gap: 10px; }
 .monthly-summary-expense-share__track { display: block; height: 8px; overflow: hidden; border-radius: 999px; background: #edf1ef; }
 .monthly-summary-expense-share__track span { display: block; height: 100%; border-radius: inherit; background: #c95050; }

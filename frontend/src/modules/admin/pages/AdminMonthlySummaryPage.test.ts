@@ -81,10 +81,16 @@ function summary(monthKey = '2026-11', overrides: Partial<MonthlySummary> = {}):
       studentId: 'qa-student-1', studentCode: 'QA-S-001', studentName: 'QA An', monthlyFee: null, sessionFee: 250000, discountPercent: 10,
       eligibleSessionCount: 4, billableSessionCount: 4, makeupSessionCount: 0, totalSessionCount: 4, amountDue: 900000, amountPaid: 250000, balance: 650000,
     }],
+    tuitionEstimates: [{
+      billingModel: 'CLASS_SESSION', collectionMode: 'POSTPAID', serviceMonthKey: monthKey, isProvisional: false, scheduleConfirmed: true,
+      classId: 'qa-class-1', classCode: 'QA-MATH', className: 'QA Toán 5A', studentId: 'qa-student-1', studentCode: 'QA-S-001', studentName: 'QA An',
+      monthlyFee: null, sessionFee: 250000, discountPercent: 10, eligibleSessionCount: 4, billableSessionCount: 4,
+      makeupSessionCount: 0, totalSessionCount: 4, amount: 900000,
+    }],
     staffPays: [{
       rateId: 'qa-rate-staff', classId: 'qa-class-1', classCode: 'QA-MATH', className: 'QA Toán 5A',
-      staffId: 'qa-teacher-1', staffCode: 'QA-T-001', staffName: 'QA Giáo viên', sessionCount: 2,
-      sessionFee: 300000, amountDue: 600000, amountPaid: 0, balance: 600000,
+      staffId: 'qa-teacher-1', staffCode: 'QA-T-001', staffName: 'QA Giáo viên', sessionCount: 2, forecastSessionCount: 3,
+      sessionFee: 300000, amountDue: 600000, forecastAmount: 900000, amountPaid: 0, balance: 600000,
     }],
     staffSessions: [
       { sessionId: 'qa-session-1', classId: 'qa-class-1', classCode: 'QA-MATH', className: 'QA Toán 5A', status: 'SCHEDULED', scheduledStartAt: `${monthKey}-12T10:00:00+07:00`, scheduledEndAt: `${monthKey}-12T11:00:00+07:00`, staffId: 'qa-teacher-1', staffCode: 'QA-T-001', staffName: 'QA Giáo viên', assignmentRole: 'TEACHER' },
@@ -422,6 +428,13 @@ describe('AdminMonthlySummaryPage child screens', () => {
     expect(wrapper.text()).toContain('Tổng thu thực tế')
     expect(wrapper.text()).toContain('Tỷ trọng theo danh mục')
     expect(wrapper.text()).toContain('50%')
+    expect(wrapper.text()).toContain('Tạm tính · tháng')
+    expect(wrapper.text()).toContain('Thu dự kiến')
+    expect(wrapper.text()).toContain('Chi dự kiến')
+    expect(wrapper.text()).toContain('Còn lại dự kiến')
+    expect(wrapper.text()).toContain('Học phí dự kiến')
+    expect(wrapper.text()).toContain('Lương dự kiến')
+    expect(wrapper.text()).toContain('Chi phí khác')
     expect(wrapper.text()).toContain('Thu học phí trong tháng giao dịch')
     expect(wrapper.text()).toContain('Đã trả lương trong tháng giao dịch')
     expect(wrapper.text()).toContain('Đã trả lũy kế cho kỳ lương')
@@ -429,6 +442,24 @@ describe('AdminMonthlySummaryPage child screens', () => {
     expect(wrapper.text()).toContain('không cộng thêm lần nữa')
     expect(wrapper.text()).toContain('QA- Lương')
     expect(mocks.getMonthlyFinanceSummary).toHaveBeenCalledWith('2026-11')
+  })
+
+  it('withholds the projected net when tuition or payroll rates are missing', async () => {
+    const source = summary()
+    mocks.getMonthlyFinanceSummary.mockResolvedValue(summary('2026-11', {
+      tuitionEstimates: [{ ...source.tuitionEstimates[0]!, amount: null }],
+      staffPays: [{ ...source.staffPays[0]!, sessionFee: null, forecastAmount: null }],
+    }))
+    setRoute(monthlySummaryPaths.accountingOverview)
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const estimate = wrapper.get('[aria-labelledby="monthly-summary-estimate-title"]')
+    expect(estimate.text()).toContain('Chưa đủ dữ liệu để tính số ròng')
+    expect(estimate.text()).toContain('thiếu mức học phí của 1 học sinh')
+    expect(estimate.text()).toContain('thiếu mức lương của 1 nhân sự/lớp')
+    expect(estimate.text()).toContain('Thiếu mức học phí')
+    expect(estimate.text()).toContain('Thiếu mức lương/buổi')
   })
 
   it('keeps actual cash flow separate from tuition due and renders the manual entry form', async () => {

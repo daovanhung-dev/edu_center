@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildMonthlySummary, getMonthlySummaryMonthBounds, summarizeMonthlyExpenses } from './monthly-summary'
+import { buildMonthlySummary, getMonthlySummaryMonthBounds, summarizeMonthlyExpenses, summarizeMonthlyFinancialEstimate } from './monthly-summary'
 import type { MonthlySummarySession } from './monthly-summary'
 
 describe('monthly summary', () => {
@@ -92,6 +92,7 @@ describe('monthly summary', () => {
 
     expect(summary.studentFees[0]).toMatchObject({ eligibleSessionCount: 1, totalSessionCount: 2, amountDue: 500000, amountPaid: 100000, balance: 400000 })
     expect(summary.staffPays[0]).toMatchObject({ sessionCount: 1, amountDue: 250000, amountPaid: 50000, balance: 200000 })
+    expect(summary.staffPays[0]).toMatchObject({ forecastSessionCount: 2, forecastAmount: 500000 })
     expect(summary.staffSessions).toEqual(expect.arrayContaining([
       expect.objectContaining({ sessionId: 'qa-s1', status: 'COMPLETED', assignmentRole: null, scheduledEndAt: null }),
       expect.objectContaining({ sessionId: 'qa-s2', status: 'SCHEDULED', assignmentRole: 'TEACHER' }),
@@ -116,6 +117,66 @@ describe('monthly summary', () => {
     ])
   })
 
+  it('estimates tuition and payroll without double counting linked payments and adds recorded manual entries', () => {
+    const summary = buildMonthlySummary('2026-11', [
+      { id: 'qa-completed', class_id: 'qa-class', status: 'COMPLETED', scheduled_start_at: '2026-11-05T10:00:00+07:00' },
+      { id: 'qa-scheduled', class_id: 'qa-class', status: 'SCHEDULED', scheduled_start_at: '2026-11-20T10:00:00+07:00' },
+    ], [
+      { session_id: 'qa-completed', student_id: 'qa-student' },
+      { session_id: 'qa-scheduled', student_id: 'qa-student' },
+    ], [
+      { class_id: 'qa-class', student_id: 'qa-student', start_date: '2026-11-01', end_date: null, status: 'ACTIVE',
+        students: { id: 'qa-student', student_code: 'QA-S', full_name: 'QA Student', status: 'ACTIVE' } },
+    ], [
+      { session_id: 'qa-completed', staff_id: 'qa-staff', assignment_role: 'TEACHER', staff: { id: 'qa-staff', staff_code: 'QA-T', full_name: 'QA Teacher' } },
+      { session_id: 'qa-scheduled', staff_id: 'qa-staff', assignment_role: 'TEACHER', staff: { id: 'qa-staff', staff_code: 'QA-T', full_name: 'QA Teacher' } },
+    ], [], [
+      { id: 'qa-staff-rate', class_id: 'qa-class', staff_id: 'qa-staff', session_fee: 50 },
+    ], [
+      { id: 'qa-tuition-payment', direction: 'INCOME', entry_type: 'TUITION_PAYMENT', category: 'Học phí', amount: 75, transaction_date: '2026-11-08', payment_method: 'CASH', description: null, class_id: 'qa-class', student_id: 'qa-student', staff_id: null, student_rate_id: null, class_tuition_rate_id: 'qa-tuition-rate', staff_rate_id: null },
+      { id: 'qa-staff-payment', direction: 'EXPENSE', entry_type: 'STAFF_PAYMENT', category: 'Lương', amount: 25, transaction_date: '2026-11-09', payment_method: 'CASH', description: null, class_id: 'qa-class', student_id: null, staff_id: 'qa-staff', student_rate_id: null, class_tuition_rate_id: null, staff_rate_id: 'qa-staff-rate' },
+      { id: 'qa-manual-income', direction: 'INCOME', entry_type: 'MANUAL', category: 'Tài liệu', amount: 20, transaction_date: '2026-11-10', payment_method: 'CASH', description: null, class_id: null, student_id: null, staff_id: null, student_rate_id: null, class_tuition_rate_id: null, staff_rate_id: null },
+      { id: 'qa-manual-expense', direction: 'EXPENSE', entry_type: 'MANUAL', category: 'Vận hành', amount: 30, transaction_date: '2026-11-11', payment_method: 'CASH', description: null, class_id: null, student_id: null, staff_id: null, student_rate_id: null, class_tuition_rate_id: null, staff_rate_id: null },
+      { id: 'qa-archived-expense', direction: 'EXPENSE', entry_type: 'MANUAL', category: 'Vận hành', amount: 500, transaction_date: '2026-11-12', payment_method: 'CASH', description: null, class_id: null, student_id: null, staff_id: null, student_rate_id: null, class_tuition_rate_id: null, staff_rate_id: null, archived_at: '2026-11-13T00:00:00Z' },
+    ], undefined, [
+      { id: 'qa-tuition-rate', class_id: 'qa-class', session_fee: 100 },
+    ])
+
+    const estimate = summarizeMonthlyFinancialEstimate(summary)
+    expect(estimate).toMatchObject({
+      tuitionTotal: 200,
+      staffTotal: 100,
+      otherIncomeTotal: 20,
+      otherExpenseTotal: 30,
+      incomeTotal: 220,
+      expenseTotal: 130,
+      netTotal: 90,
+      isComplete: true,
+    })
+    expect(estimate.expenseBreakdown).toEqual([
+      { category: 'Lương dự kiến', amount: 100, share: 100 / 130 },
+      { category: 'Vận hành', amount: 30, share: 30 / 130 },
+    ])
+  })
+
+  it('keeps the estimate incomplete when a forecast-eligible tuition rate is missing', () => {
+    const summary = buildMonthlySummary('2026-10', [
+      { id: 'qa-session', class_id: 'qa-class', status: 'SCHEDULED', scheduled_start_at: '2026-10-05T10:00:00+07:00' },
+    ], [
+      { session_id: 'qa-session', student_id: 'qa-student' },
+    ], [
+      { class_id: 'qa-class', student_id: 'qa-student', start_date: '2026-10-01', end_date: null, status: 'ACTIVE',
+        students: { id: 'qa-student', student_code: 'QA-S', full_name: 'QA Student', status: 'ACTIVE' } },
+    ])
+
+    expect(summary.tuitionEstimates[0]).toMatchObject({ amount: null, eligibleSessionCount: 1 })
+    expect(summarizeMonthlyFinancialEstimate(summary)).toMatchObject({
+      missingTuitionRateCount: 1,
+      isComplete: false,
+      netTotal: null,
+    })
+  })
+
   it('returns null due and balances when legacy rates are missing', () => {
     const summary = buildMonthlySummary('2026-10', [
       { id: 'qa-session', class_id: 'qa-class', status: 'SCHEDULED', scheduled_start_at: '2026-10-05T10:00:00+07:00' },
@@ -133,13 +194,19 @@ describe('monthly summary', () => {
     const summary = buildMonthlySummary('2026-11', [
       { id: 'qa-before-membership', class_id: 'qa-class', status: 'SCHEDULED', scheduled_start_at: '2026-11-05T10:00:00+07:00' },
       { id: 'qa-eligible-session', class_id: 'qa-class', status: 'COMPLETED', scheduled_start_at: '2026-11-20T10:00:00+07:00' },
+      { id: 'qa-scheduled-session', class_id: 'qa-class', status: 'SCHEDULED', scheduled_start_at: '2026-11-23T10:00:00+07:00' },
+      { id: 'qa-in-progress-session', class_id: 'qa-class', status: 'IN_PROGRESS', scheduled_start_at: '2026-11-24T10:00:00+07:00' },
       { id: 'qa-cancelled-session', class_id: 'qa-class', status: 'CANCELLED', scheduled_start_at: '2026-11-25T10:00:00+07:00' },
     ], [
       { session_id: 'qa-before-membership', student_id: 'qa-student-a' },
       { session_id: 'qa-eligible-session', student_id: 'qa-student-a' },
       { session_id: 'qa-eligible-session', student_id: 'qa-student-a' },
+      { session_id: 'qa-scheduled-session', student_id: 'qa-student-a' },
+      { session_id: 'qa-in-progress-session', student_id: 'qa-student-a' },
       { session_id: 'qa-before-membership', student_id: 'qa-student-b' },
       { session_id: 'qa-eligible-session', student_id: 'qa-student-b' },
+      { session_id: 'qa-scheduled-session', student_id: 'qa-student-b' },
+      { session_id: 'qa-in-progress-session', student_id: 'qa-student-b' },
       { session_id: 'qa-cancelled-session', student_id: 'qa-student-b' },
     ], [
       { class_id: 'qa-class', student_id: 'qa-student-a', start_date: '2026-11-15', end_date: null,
@@ -157,6 +224,10 @@ describe('monthly summary', () => {
 
     expect(summary.studentFees[0]).toMatchObject({ billingModel: 'CLASS_SESSION', sessionFee: 150, discountPercent: 1, eligibleSessionCount: 1, billableSessionCount: 1, totalSessionCount: 1, amountDue: 149, amountPaid: 20, balance: 129 })
     expect(summary.studentFees[1]).toMatchObject({ billingModel: 'CLASS_SESSION', discountPercent: 100, eligibleSessionCount: 1, billableSessionCount: 1, amountDue: 0, amountPaid: 0, balance: 0 })
+    expect(summary.tuitionEstimates).toEqual(expect.arrayContaining([
+      expect.objectContaining({ studentId: 'qa-student-a', eligibleSessionCount: 3, billableSessionCount: 3, amount: 446 }),
+      expect.objectContaining({ studentId: 'qa-student-b', eligibleSessionCount: 4, billableSessionCount: 4, amount: 0 }),
+    ]))
   })
 
   it('charges postpaid only for completed rostered sessions and ignores attendance status', () => {
@@ -192,6 +263,9 @@ describe('monthly summary', () => {
     expect(summary.studentFees[0]).toMatchObject({
       studentId: 'qa-active-student', collectionMode: 'POSTPAID', eligibleSessionCount: 4,
       billableSessionCount: 4, totalSessionCount: 4, amountDue: 400, isProvisional: false,
+    })
+    expect(summary.tuitionEstimates[0]).toMatchObject({
+      studentId: 'qa-active-student', eligibleSessionCount: 6, amount: 600, isProvisional: false,
     })
   })
 
