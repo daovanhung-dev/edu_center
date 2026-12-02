@@ -376,7 +376,7 @@ async function loadMonthlyActivity(monthKey: string): Promise<MonthlyActivitySou
   const twoMonthsAfter = new Date(Date.UTC(year, month + 1, 1)).toISOString().slice(0, 10)
   const [sessions, memberships] = await Promise.all([
     loadPages<MonthlySummarySession>((from, to) => supabase.from('sessions')
-      .select('id,class_id,status,scheduled_start_at,classes(id,code,name)')
+      .select('id,class_id,status,scheduled_start_at,scheduled_end_at,classes(id,code,name)')
       .gte('scheduled_start_at', startInclusive)
       .lt('scheduled_start_at', endExclusive)
       .order('scheduled_start_at')
@@ -453,7 +453,7 @@ async function loadMonthlyFinance(source: MonthlyActivitySource): Promise<Monthl
   const staffAssignments: MonthlySummaryStaffAssignment[] = []
   for (let sessionOffset = 0; sessionOffset < sessionIds.length; sessionOffset += 100) {
     const page = await unwrap<MonthlySummaryStaffAssignment[]>(supabase.from('session_staff')
-      .select('session_id,staff_id,staff!session_staff_staff_id_fkey(id,staff_code,full_name)')
+      .select('session_id,staff_id,assignment_role,staff!session_staff_staff_id_fkey(id,staff_code,full_name)')
       .in('session_id', sessionIds.slice(sessionOffset, sessionOffset + 100))
       .order('session_id')
       .order('staff_id'))

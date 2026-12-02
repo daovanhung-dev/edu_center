@@ -1,5 +1,5 @@
 import { getBusinessDateKey } from '@/shared/utils/session-calendar'
-import type { MonthlyFinanceEntry, MonthlySummary } from '@/shared/utils/monthly-summary'
+import { summarizeMonthlyExpenses, type MonthlyFinanceEntry, type MonthlySummary } from '@/shared/utils/monthly-summary'
 
 const CURRENCY_FORMAT = '#,##0 "₫"'
 const PERCENT_FORMAT = '0.0%'
@@ -90,16 +90,25 @@ function createOverview(summary: MonthlySummary): { rows: ExportCell[][]; format
     .filter((entry) => entry.direction === 'INCOME' && entry.entry_type === 'TUITION_PAYMENT')
     .reduce((total, entry) => total + Number(entry.amount), 0))
   addCurrency('Học phí tạm tính', summary.tuitionClasses.reduce((total, row) => total + row.provisionalAmount, 0))
-  addCurrency('Lương phải trả', summary.staffDueTotal)
+  addCurrency('Lương phải trả (các dòng đủ mức)', summary.staffDueTotal)
   addCurrency('Lương đã trả lũy kế cho kỳ lương', summary.staffPaidTotal)
   addCurrency('Trả lương trong tháng giao dịch', summary.financeEntries
     .filter((entry) => entry.direction === 'EXPENSE' && entry.entry_type === 'STAFF_PAYMENT')
     .reduce((total, entry) => total + Number(entry.amount), 0))
-  addCurrency('Lương còn lại theo kỳ', summary.staffPays.reduce((total, row) => total + (row.balance ?? 0), 0))
+  addCurrency('Lương còn lại theo kỳ (các dòng đủ mức)', summary.staffPays.reduce((total, row) => total + (row.balance ?? 0), 0))
+  addMetric('Dòng lương thiếu mức lương/buổi', summary.staffPays.filter((row) => row.sessionFee === null).length, 'dòng')
   addCurrency('Tổng thu thực tế', summary.incomeTotal)
   addCurrency('Tổng chi thực tế', summary.expenseTotal)
   addCurrency('Chênh lệch thu chi', summary.financeBalance)
-  rows.push(['Ghi chú', 'Các khoản thu học phí và trả lương trong tháng đã nằm trong tổng thu/chi thực tế; các số lũy kế học phí/lương gắn với kỳ dịch vụ.'])
+  rows.push([], ['TỶ TRỌNG CHI PHÍ THỰC TẾ', 'Số tiền', 'Tỷ trọng trên tổng chi'])
+  const expenses = summarizeMonthlyExpenses(summary.financeEntries)
+  for (const expense of expenses) {
+    const row = rows.length
+    rows.push([expense.category, expense.amount, expense.share])
+    formats.push({ row, column: 1, numberFormat: CURRENCY_FORMAT }, { row, column: 2, numberFormat: PERCENT_FORMAT })
+  }
+  if (!expenses.length) rows.push(['Chưa ghi nhận khoản chi trong tháng', 0, 0])
+  rows.push(['Ghi chú', 'Các khoản thu học phí và trả lương trong tháng đã nằm trong tổng thu/chi thực tế; các số lũy kế học phí/lương gắn với kỳ dịch vụ. Tổng lương chỉ tính dòng đã có mức lương/buổi; xem trạng thái từng dòng ở sheet Lương.'])
 
   return { rows, formats }
 }
@@ -218,7 +227,7 @@ function createStaffRows(summary: MonthlySummary): { rows: ExportCell[][]; forma
     ['TỔNG KẾT LƯƠNG'],
     ['Tháng', summary.monthKey],
     [],
-    ['Mã lớp', 'Lớp', 'Mã nhân sự', 'Nhân sự', 'Buổi hoàn tất', 'Lương/buổi', 'Phải trả', 'Đã trả', 'Còn lại'],
+    ['Mã lớp', 'Lớp', 'Mã nhân sự', 'Nhân sự', 'Buổi hoàn tất', 'Lương/buổi', 'Phải trả', 'Đã trả', 'Còn lại', 'Trạng thái'],
   ]
   const formats: CellFormat[] = []
   for (const pay of summary.staffPays) {
@@ -226,6 +235,7 @@ function createStaffRows(summary: MonthlySummary): { rows: ExportCell[][]; forma
     rows.push([
       pay.classCode || '', pay.className, pay.staffCode || '', pay.staffName,
       pay.sessionCount, pay.sessionFee, pay.amountDue, pay.amountPaid, pay.balance,
+      pay.sessionFee === null ? 'Thiếu mức lương/buổi' : 'Đủ mức lương',
     ])
     for (const column of [5, 6, 7, 8]) formats.push({ row, column, numberFormat: CURRENCY_FORMAT })
   }
@@ -293,7 +303,7 @@ export function buildMonthlySummaryWorkbook(summary: MonthlySummary, xlsx: typeo
   const tuition = createTuitionRows(summary)
   addWorksheet(xlsx, workbook, 'Học phí', tuition.rows, [18, 30, 18, 16, 20, 20, 16, 16, 20, 18, 18, 20, 20, 20, 16, 20, 20, 20], tuition.formats)
   const staff = createStaffRows(summary)
-  addWorksheet(xlsx, workbook, 'Lương', staff.rows, [18, 30, 18, 30, 18, 20, 20, 20, 20], staff.formats)
+  addWorksheet(xlsx, workbook, 'Lương', staff.rows, [18, 30, 18, 30, 18, 20, 20, 20, 20, 24], staff.formats)
   const cashFlow = createCashFlowRows(summary)
   addWorksheet(xlsx, workbook, 'Thu chi khác', cashFlow.rows, [16, 14, 22, 24, 40, 30, 30, 30, 20, 20], cashFlow.formats)
   workbook.Props = { Title: `Tổng kết tháng ${summary.monthKey}`, Subject: 'Báo cáo tổng kết HVC_EDU' }

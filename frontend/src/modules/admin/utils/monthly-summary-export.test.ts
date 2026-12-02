@@ -2,6 +2,7 @@ import * as XLSX from 'xlsx'
 import { describe, expect, it } from 'vitest'
 import type { MonthlySummary } from '@/shared/utils/monthly-summary'
 import { buildMonthlySummaryWorkbook, monthlySummaryExportFilename } from './monthly-summary-export'
+import { buildMonthlyStaffPayWorkbook, monthlyStaffPayWorkbookFilename } from './monthly-staff-pay-export'
 
 const summary: MonthlySummary = {
   monthKey: '2026-11',
@@ -50,6 +51,11 @@ const summary: MonthlySummary = {
     staffId: 'qa-staff-1', staffCode: 'QA-T-001', staffName: 'QA Giáo viên', sessionCount: 2,
     sessionFee: 300000, amountDue: 600000, amountPaid: 100000, balance: 500000,
   }],
+  staffSessions: [
+    { sessionId: 'qa-session-completed', classId: 'qa-class-1', classCode: 'QA-MATH', className: 'QA Toán 5A', status: 'COMPLETED', scheduledStartAt: '2026-11-15T10:00:00+07:00', scheduledEndAt: '2026-11-15T11:00:00+07:00', staffId: 'qa-staff-1', staffCode: 'QA-T-001', staffName: 'QA Giáo viên', assignmentRole: 'TEACHER' },
+    { sessionId: 'qa-session-completed-2', classId: 'qa-class-1', classCode: 'QA-MATH', className: 'QA Toán 5A', status: 'COMPLETED', scheduledStartAt: '2026-11-17T10:00:00+07:00', scheduledEndAt: '2026-11-17T11:00:00+07:00', staffId: 'qa-staff-1', staffCode: 'QA-T-001', staffName: 'QA Giáo viên', assignmentRole: 'TEACHER' },
+    { sessionId: 'qa-session-scheduled', classId: 'qa-class-1', classCode: 'QA-MATH', className: 'QA Toán 5A', status: 'SCHEDULED', scheduledStartAt: '2026-11-22T10:00:00+07:00', scheduledEndAt: '2026-11-22T11:00:00+07:00', staffId: 'qa-staff-1', staffCode: 'QA-T-001', staffName: 'QA Giáo viên', assignmentRole: 'TEACHER' },
+  ],
   financeEntries: [{
     id: 'qa-entry-1', direction: 'INCOME', entry_type: 'TUITION_PAYMENT', category: 'QA Học phí',
     amount: 250000, transaction_date: '2026-11-15', payment_method: 'CASH',
@@ -57,6 +63,10 @@ const summary: MonthlySummary = {
     staff_id: null, student_rate_id: null, class_tuition_rate_id: 'qa-rate-class', staff_rate_id: null,
     classes: { id: 'qa-class-1', code: 'QA-MATH', name: 'QA Toán 5A' },
     students: { id: 'qa-student-1', student_code: 'QA-S-001', full_name: 'QA An' },
+  }, {
+    id: 'qa-entry-2', direction: 'EXPENSE', entry_type: 'MANUAL', category: 'Chi phí vận hành',
+    amount: 100000, transaction_date: '2026-11-20', payment_method: 'CASH', description: 'QA- Chi phí',
+    class_id: null, student_id: null, staff_id: null, student_rate_id: null, class_tuition_rate_id: null, staff_rate_id: null,
   }],
   incomeTotal: 250000,
   expenseTotal: 100000,
@@ -84,6 +94,8 @@ describe('monthly summary Excel export', () => {
     expect(sheetRows(workbook, 'Học phí').flat()).toContain('Tạm tính')
     expect(sheetRows(workbook, 'Lương').flat()).toContain('QA Giáo viên')
     expect(sheetRows(workbook, 'Thu chi khác').flat()).toContain('QA Học phí')
+    const expenseRow = sheetRows(workbook, 'Tổng quan').find((row) => row[0] === 'Chi phí vận hành')
+    expect(expenseRow).toEqual(['Chi phí vận hành', 100000, 1])
   })
 
   it('keeps money, rates, dates, and user-provided text in safe workbook cells', () => {
@@ -100,5 +112,18 @@ describe('monthly summary Excel export', () => {
 
   it('uses a month-specific, filesystem-safe filename', () => {
     expect(monthlySummaryExportFilename('2026-11')).toBe('tong-ket-thang-2026-11.xlsx')
+  })
+
+  it('exports the staff calendar, per-person salary and per-class salary detail as dedicated sheets', () => {
+    const workbook = buildMonthlyStaffPayWorkbook(summary, XLSX)
+
+    expect(workbook.SheetNames).toEqual(['Lịch buổi', 'Lương theo nhân sự', 'Chi tiết theo lớp'])
+    expect(sheetRows(workbook, 'Lịch buổi').flat()).toContain('Đã lên lịch')
+    expect(sheetRows(workbook, 'Lịch buổi').flat()).toContain('22/11/2026')
+    expect(sheetRows(workbook, 'Lương theo nhân sự')).toContainEqual([
+      'QA-T-001', 'QA Giáo viên', 3, 2, 600000, 100000, 500000, 0, 'Đủ mức lương',
+    ])
+    expect(sheetRows(workbook, 'Chi tiết theo lớp').flat()).toContain('QA Toán 5A')
+    expect(monthlyStaffPayWorkbookFilename('2026-11')).toBe('luong-nhan-su-thang-2026-11.xlsx')
   })
 })

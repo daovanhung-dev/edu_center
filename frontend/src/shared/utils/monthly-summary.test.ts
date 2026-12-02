@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildMonthlySummary, getMonthlySummaryMonthBounds } from './monthly-summary'
+import { buildMonthlySummary, getMonthlySummaryMonthBounds, summarizeMonthlyExpenses } from './monthly-summary'
 import type { MonthlySummarySession } from './monthly-summary'
 
 describe('monthly summary', () => {
@@ -79,8 +79,8 @@ describe('monthly summary', () => {
       { class_id: 'qa-class', student_id: 'qa-student', start_date: '2026-10-15', end_date: null, students: { id: 'qa-student', student_code: 'QA-S1', full_name: 'QA Student', status: 'ACTIVE' }, classes: { id: 'qa-class', code: 'QA-1', name: 'QA Toán' } },
     ], [
       { session_id: 'qa-s1', staff_id: 'qa-teacher', staff: { id: 'qa-teacher', staff_code: 'QA-T1', full_name: 'QA Teacher' } },
-      { session_id: 'qa-s2', staff_id: 'qa-teacher', staff: { id: 'qa-teacher', staff_code: 'QA-T1', full_name: 'QA Teacher' } },
-      { session_id: 'qa-s3', staff_id: 'qa-teacher', staff: { id: 'qa-teacher', staff_code: 'QA-T1', full_name: 'QA Teacher' } },
+      { session_id: 'qa-s2', staff_id: 'qa-teacher', assignment_role: 'TEACHER', staff: { id: 'qa-teacher', staff_code: 'QA-T1', full_name: 'QA Teacher' } },
+      { session_id: 'qa-s3', staff_id: 'qa-teacher', assignment_role: 'TEACHER', staff: { id: 'qa-teacher', staff_code: 'QA-T1', full_name: 'QA Teacher' } },
     ], [
       { id: 'qa-rate-student', class_id: 'qa-class', student_id: 'qa-student', monthly_fee: 1000000 },
     ], [
@@ -92,9 +92,28 @@ describe('monthly summary', () => {
 
     expect(summary.studentFees[0]).toMatchObject({ eligibleSessionCount: 1, totalSessionCount: 2, amountDue: 500000, amountPaid: 100000, balance: 400000 })
     expect(summary.staffPays[0]).toMatchObject({ sessionCount: 1, amountDue: 250000, amountPaid: 50000, balance: 200000 })
+    expect(summary.staffSessions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ sessionId: 'qa-s1', status: 'COMPLETED', assignmentRole: null, scheduledEndAt: null }),
+      expect.objectContaining({ sessionId: 'qa-s2', status: 'SCHEDULED', assignmentRole: 'TEACHER' }),
+    ]))
+    expect(summary.staffSessions.some((row) => row.sessionId === 'qa-s3')).toBe(false)
     expect(summary.incomeTotal).toBe(100000)
     expect(summary.expenseTotal).toBe(50000)
     expect(summary.financeBalance).toBe(50000)
+  })
+
+  it('calculates expense category shares from active transaction-month expenses only', () => {
+    const expenses = summarizeMonthlyExpenses([
+      { id: 'qa-expense-payroll', direction: 'EXPENSE', entry_type: 'STAFF_PAYMENT', category: 'Lương', amount: '750', transaction_date: '2026-11-10', payment_method: 'CASH', description: null, class_id: null, student_id: null, staff_id: 'qa-staff', student_rate_id: null, staff_rate_id: 'qa-rate' },
+      { id: 'qa-expense-room', direction: 'EXPENSE', entry_type: 'MANUAL', category: 'Phòng học', amount: 250, transaction_date: '2026-11-11', payment_method: 'CASH', description: null, class_id: null, student_id: null, staff_id: null, student_rate_id: null, staff_rate_id: null },
+      { id: 'qa-income', direction: 'INCOME', entry_type: 'TUITION_PAYMENT', category: 'Học phí', amount: 1000, transaction_date: '2026-11-12', payment_method: 'CASH', description: null, class_id: null, student_id: null, staff_id: null, student_rate_id: null, staff_rate_id: null },
+      { id: 'qa-archived', direction: 'EXPENSE', entry_type: 'MANUAL', category: 'Lương', amount: 500, transaction_date: '2026-11-13', payment_method: 'CASH', description: null, class_id: null, student_id: null, staff_id: null, student_rate_id: null, staff_rate_id: null, archived_at: '2026-11-14T00:00:00Z' },
+    ])
+
+    expect(expenses).toEqual([
+      { category: 'Lương', amount: 750, share: 0.75 },
+      { category: 'Phòng học', amount: 250, share: 0.25 },
+    ])
   })
 
   it('returns null due and balances when legacy rates are missing', () => {

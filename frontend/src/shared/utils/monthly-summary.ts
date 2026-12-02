@@ -18,6 +18,7 @@ export interface MonthlySummarySession {
   class_id: string
   status: SessionStatus
   scheduled_start_at: string
+  scheduled_end_at?: string | null
   classes?: MonthlySummaryClassInfo | MonthlySummaryClassInfo[] | null
 }
 
@@ -58,7 +59,22 @@ export interface MonthlySummaryMembership {
 export interface MonthlySummaryStaffAssignment {
   session_id: string
   staff_id: string
+  assignment_role?: 'TEACHER' | 'ASSISTANT' | null
   staff?: MonthlySummaryStaffInfo | MonthlySummaryStaffInfo[] | null
+}
+
+export interface MonthlySummaryStaffSession {
+  sessionId: string
+  classId: string
+  classCode: string | null
+  className: string
+  status: SessionStatus
+  scheduledStartAt: string
+  scheduledEndAt: string | null
+  staffId: string
+  staffCode: string | null
+  staffName: string
+  assignmentRole: 'TEACHER' | 'ASSISTANT' | null
 }
 
 export interface MonthlySummaryStudentRate {
@@ -217,6 +233,7 @@ export interface MonthlySummary {
   tuitionClasses: MonthlySummaryTuitionClass[]
   studentFees: MonthlySummaryStudentFee[]
   staffPays: MonthlySummaryStaffPay[]
+  staffSessions: MonthlySummaryStaffSession[]
   financeEntries: MonthlyFinanceEntry[]
   incomeTotal: number
   expenseTotal: number
@@ -689,9 +706,25 @@ export function buildMonthlySummary(
   }).sort((left, right) => (left.code ?? left.name).localeCompare(right.code ?? right.name, 'vi'))
 
   const staffPairAssignments = new Map<string, { classId: string; staffId: string; staff: MonthlySummaryStaffInfo | null; assignedSessions: Set<string>; completedSessions: Set<string> }>()
+  const staffSessions: MonthlySummaryStaffSession[] = []
   for (const assignment of staffAssignments) {
     const session = sessionById.get(assignment.session_id)
     if (!session || session.status === 'CANCELLED') continue
+    const classInfo = one(session.classes) ?? classMeta.get(session.class_id) ?? { id: session.class_id, code: null, name: 'Lớp chưa đặt tên' }
+    const staffInfo = one(assignment.staff)
+    staffSessions.push({
+      sessionId: session.id,
+      classId: session.class_id,
+      classCode: classInfo.code,
+      className: classInfo.name,
+      status: session.status,
+      scheduledStartAt: session.scheduled_start_at,
+      scheduledEndAt: session.scheduled_end_at ?? null,
+      staffId: assignment.staff_id,
+      staffCode: staffInfo?.staff_code ?? null,
+      staffName: staffInfo?.full_name ?? 'Nhân sự',
+      assignmentRole: assignment.assignment_role ?? null,
+    })
     const key = `${session.class_id}:${assignment.staff_id}`
     const pair = staffPairAssignments.get(key) ?? {
       classId: session.class_id,
@@ -752,6 +785,9 @@ export function buildMonthlySummary(
     tuitionClasses,
     studentFees,
     staffPays,
+    staffSessions: staffSessions.sort((left, right) => left.scheduledStartAt.localeCompare(right.scheduledStartAt)
+      || left.className.localeCompare(right.className, 'vi')
+      || left.staffName.localeCompare(right.staffName, 'vi')),
     financeEntries: [...activeMonthEntries].sort((left, right) => right.transaction_date.localeCompare(left.transaction_date)),
     incomeTotal,
     expenseTotal,
@@ -763,4 +799,23 @@ export function buildMonthlySummary(
     staffDueTotal: staffPays.reduce((sum, row) => sum + (row.amountDue ?? 0), 0),
     staffPaidTotal: staffPays.reduce((sum, row) => sum + row.amountPaid, 0),
   }
+}
+
+export interface MonthlyExpenseCategorySummary {
+  category: string
+  amount: number
+  share: number
+}
+
+export function summarizeMonthlyExpenses(entries: readonly MonthlyFinanceEntry[]): MonthlyExpenseCategorySummary[] {
+  const totals = new Map<string, number>()
+  for (const entry of entries) {
+    if (entry.archived_at || entry.direction !== 'EXPENSE') continue
+    const category = entry.category.trim() || 'Chưa phân loại'
+    totals.set(category, (totals.get(category) ?? 0) + Number(entry.amount))
+  }
+  const total = [...totals.values()].reduce((sum, amount) => sum + amount, 0)
+  return [...totals.entries()]
+    .map(([category, amount]) => ({ category, amount, share: total > 0 ? amount / total : 0 }))
+    .sort((left, right) => right.amount - left.amount || left.category.localeCompare(right.category, 'vi'))
 }

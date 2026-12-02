@@ -19,8 +19,11 @@ import { getMonthlyFinanceSummary, getMonthlyLearningSummary, getMonthlySummary 
 import type { AttendanceStatus, SessionStatus } from '@/shared/types/domain'
 import type { MonthlyFinanceEntry, MonthlySummary, MonthlySummaryPerformance, MonthlySummaryStaffPay, MonthlySummaryStudentFee } from '@/shared/utils/monthly-summary'
 import { downloadMonthlySummaryWorkbook } from '@/modules/admin/utils/monthly-summary-export'
+import { downloadMonthlyStaffPayPng, downloadMonthlyStaffPayWorkbook, type MonthlyStaffPayView } from '@/modules/admin/utils/monthly-staff-pay-export'
+import { groupMonthlyStaffCalendar, groupMonthlyStaffPays } from '@/modules/admin/utils/monthly-staff-pay'
 import { normalizeAppError } from '@/shared/utils/errors'
-import { formatBusinessDate, getBusinessDateKey, formatBusinessMonth, shiftCalendarMonth } from '@/shared/utils/session-calendar'
+import { formatBusinessDate, getBusinessDateKey, getMonthGridDateKeys, formatBusinessMonth, shiftCalendarMonth } from '@/shared/utils/session-calendar'
+import { summarizeMonthlyExpenses } from '@/shared/utils/monthly-summary'
 import { monthlySummaryPaths, monthlySummaryScreens } from '@/modules/admin/monthly-summary-routes'
 
 const sessionStatuses: Array<{ key: SessionStatus; label: string; color: string }> = [
@@ -78,11 +81,15 @@ const selectedMonth = ref(monthFromRoute(route.query.month) ?? getBusinessDateKe
 const summary = ref<MonthlySummary | null>(null)
 const loading = ref(false)
 const exportBusy = ref(false)
+const staffWorkbookBusy = ref(false)
+const staffPngBusy = ref(false)
+const staffPayView = ref<MonthlyStaffPayView>('calendar')
+const expandedStaffIds = ref<string[]>([])
 const errorMessage = ref('')
 const actionMessage = ref('')
 const actionError = ref(false)
 const actionBusy = ref(false)
-const reportBusy = computed(() => actionBusy.value || exportBusy.value)
+const reportBusy = computed(() => actionBusy.value || exportBusy.value || staffWorkbookBusy.value || staffPngBusy.value)
 const paymentDate = ref(defaultDateForMonth(selectedMonth.value))
 const paymentMethod = ref<MonthlyFinancePaymentMethod>('CASH')
 const studentRateDrafts = reactive<Record<string, string>>({})
@@ -135,6 +142,17 @@ const missingTuitionRateCount = computed(() => usesClassSessionTuition.value
 const missingStaffRateCount = computed(() => summary.value?.staffPays.filter((row) => row.sessionFee === null).length ?? 0)
 const tuitionBalanceTotal = computed(() => (summary.value?.studentFees ?? []).reduce((total, row) => total + (row.balance ?? 0), 0))
 const staffBalanceTotal = computed(() => (summary.value?.staffPays ?? []).reduce((total, row) => total + (row.balance ?? 0), 0))
+const staffPayPeople = computed(() => summary.value ? groupMonthlyStaffPays(summary.value) : [])
+const staffCalendarSessionsByDate = computed(() => groupMonthlyStaffCalendar(summary.value?.staffSessions ?? []))
+const staffCalendarWeeks = computed(() => {
+  const days = getMonthGridDateKeys(`${selectedMonth.value}-01`).map((dateKey) => ({
+    dateKey,
+    inMonth: dateKey.startsWith(`${selectedMonth.value}-`),
+    sessions: staffCalendarSessionsByDate.value.get(dateKey) ?? [],
+  }))
+  return Array.from({ length: days.length / 7 }, (_, index) => days.slice(index * 7, index * 7 + 7))
+})
+const expenseBreakdown = computed(() => summarizeMonthlyExpenses(summary.value?.financeEntries ?? []))
 const studentCharts = computed(() => {
   const search = studentSearch.value.trim().toLocaleLowerCase('vi')
   return (summary.value?.students ?? []).flatMap((student) => {
@@ -294,6 +312,25 @@ function formatMoney(value: number | null | undefined) {
   return value === null || value === undefined ? '—' : `${moneyFormat.format(value)} ₫`
 }
 
+function formatBusinessTime(value: string | null | undefined) {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).format(date)
+}
+
+function sessionStatusLabel(status: SessionStatus) {
+  return sessionStatuses.find((item) => item.key === status)?.label ?? status
+}
+
+function toggleStaffBreakdown(staffId: string) {
+  expandedStaffIds.value = expandedStaffIds.value.includes(staffId)
+    ? expandedStaffIds.value.filter((id) => id !== staffId)
+    : [...expandedStaffIds.value, staffId]
+}
+
 function moneyDraft(value: string | number | undefined): number | null {
   if (typeof value === 'number') return Number.isSafeInteger(value) && value >= 0 ? value : null
   if (value === undefined) return null
@@ -435,6 +472,38 @@ async function exportMonthlySummary() {
     actionError.value = true
   } finally {
     exportBusy.value = false
+  }
+}
+
+async function exportStaffWorkbook() {
+  if (!summary.value || reportBusy.value || hasPendingBatchDrafts.value) return
+  staffWorkbookBusy.value = true
+  actionMessage.value = ''
+  actionError.value = false
+  try {
+    await downloadMonthlyStaffPayWorkbook(summary.value)
+    actionMessage.value = `Đã tạo Excel lương và lịch phân công tháng ${selectedMonth.value}.`
+  } catch (error) {
+    actionMessage.value = normalizeAppError(error, 'Không xuất được Excel lương. Vui lòng thử lại.').message
+    actionError.value = true
+  } finally {
+    staffWorkbookBusy.value = false
+  }
+}
+
+async function exportStaffPng() {
+  if (!summary.value || reportBusy.value || hasPendingBatchDrafts.value) return
+  staffPngBusy.value = true
+  actionMessage.value = ''
+  actionError.value = false
+  try {
+    await downloadMonthlyStaffPayPng(summary.value, staffPayView.value)
+    actionMessage.value = `Đã tạo ảnh ${staffPayView.value === 'calendar' ? 'lịch phân công' : 'danh sách lương'} tháng ${selectedMonth.value}.`
+  } catch (error) {
+    actionMessage.value = normalizeAppError(error, 'Không xuất được ảnh lương. Vui lòng thử lại.').message
+    actionError.value = true
+  } finally {
+    staffPngBusy.value = false
   }
 }
 
@@ -793,11 +862,27 @@ onBeforeUnmount(() => { requestVersion += 1 })
           <div class="monthly-summary-cash-grid monthly-summary-cash-grid--five">
             <article><span>Tổng thu thực tế</span><strong>{{ formatMoney(summary.incomeTotal) }}</strong></article>
             <article><span>Tổng chi thực tế</span><strong>{{ formatMoney(summary.expenseTotal) }}</strong></article>
-            <article><span>Thu trừ chi</span><strong :class="{ 'monthly-summary-negative': summary.financeBalance < 0 }">{{ formatMoney(summary.financeBalance) }}</strong></article>
+            <article><span>Thu còn lại sau chi phí</span><strong :class="{ 'monthly-summary-negative': summary.financeBalance < 0 }">{{ formatMoney(summary.financeBalance) }}</strong></article>
             <article><span>Trong đó · thu học phí</span><strong>{{ formatMoney(tuitionReceiptsThisMonth) }}</strong><small>Đã nằm trong tổng thu</small></article>
             <article><span>Trong đó · trả lương giáo viên</span><strong>{{ formatMoney(teacherPaymentsThisMonth) }}</strong><small>Đã nằm trong tổng chi</small></article>
           </div>
           <p class="monthly-summary-footnote">Các khoản trên lấy theo ngày giao dịch trong {{ selectedMonthLabel }}. Thu học phí và trả lương là phần cấu thành của tổng thu/chi, không cộng thêm lần nữa.</p>
+          <div class="monthly-summary-expense-breakdown" aria-labelledby="monthly-summary-expense-breakdown-title">
+            <div class="monthly-summary-section-heading"><div><p class="monthly-summary-eyebrow">Phân bổ chi phí</p><h3 id="monthly-summary-expense-breakdown-title">Tỷ trọng theo danh mục</h3></div><span class="monthly-summary-section-note">Trên tổng chi thực tế</span></div>
+            <div class="monthly-summary-table-wrap">
+              <table class="monthly-summary-table">
+                <thead><tr><th>Danh mục</th><th>Số tiền</th><th>Tỷ trọng tổng chi</th></tr></thead>
+                <tbody>
+                  <tr v-for="row in expenseBreakdown" :key="`expense-share:${row.category}`">
+                    <td data-label="Danh mục">{{ row.category }}</td><td data-label="Số tiền">{{ formatMoney(row.amount) }}</td>
+                    <td data-label="Tỷ trọng tổng chi"><div class="monthly-summary-expense-share"><span class="monthly-summary-expense-share__track"><span :style="{ width: `${row.share * 100}%` }"></span></span><strong>{{ formatRate(row.share) }}</strong></div></td>
+                  </tr>
+                  <tr v-if="!expenseBreakdown.length"><td colspan="3" class="monthly-summary-table-empty">Tháng này chưa ghi nhận khoản chi thực tế.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <p v-if="missingStaffRateCount" class="monthly-summary-missing-note">Có {{ missingStaffRateCount }} mức lương/buổi chưa nhập; tổng lương theo kỳ hiện chỉ phản ánh các dòng đã đủ mức.</p>
         </section>
 
         <section class="monthly-summary-panel" aria-labelledby="monthly-summary-obligations-title">
@@ -808,7 +893,7 @@ onBeforeUnmount(() => { requestVersion += 1 })
             <article><span>Học phí phải thu</span><strong>{{ formatMoney(summary.tuitionDueTotal) }}</strong><small>Kỳ dịch vụ của tháng chọn</small></article>
             <article><span>Đã thu lũy kế cho kỳ</span><strong>{{ formatMoney(summary.tuitionPaidTotal) }}</strong><small>Các giao dịch gắn với kỳ dịch vụ</small></article>
             <article><span>Học phí còn lại</span><strong>{{ formatMoney(tuitionBalanceTotal) }}</strong></article>
-            <article><span>Lương phải trả</span><strong>{{ formatMoney(summary.staffDueTotal) }}</strong><small>Theo buổi hoàn tất trong kỳ</small></article>
+          <article><span>{{ missingStaffRateCount ? 'Lương đã tính ở dòng đủ mức' : 'Lương phải trả' }}</span><strong>{{ formatMoney(summary.staffDueTotal) }}</strong><small>Theo buổi hoàn tất trong kỳ</small></article>
             <article><span>Đã trả lũy kế cho kỳ lương</span><strong>{{ formatMoney(summary.staffPaidTotal) }}</strong><small>Các giao dịch gắn với kỳ lương</small></article>
           </div>
           <div class="monthly-summary-cash-grid monthly-summary-cash-grid--three monthly-summary-accounting-secondary">
@@ -870,11 +955,22 @@ onBeforeUnmount(() => { requestVersion += 1 })
       </template>
 
       <section v-if="screen === 'finance-staff'" class="monthly-summary-panel" aria-labelledby="monthly-summary-staff-title">
-        <div class="monthly-summary-section-heading"><div><p class="monthly-summary-eyebrow">Nhân sự</p><h2 id="monthly-summary-staff-title">Số buổi và lương theo lớp</h2></div></div>
+        <div class="monthly-summary-section-heading">
+          <div><p class="monthly-summary-eyebrow">Nhân sự</p><h2 id="monthly-summary-staff-title">Lịch phân công và lương</h2></div>
+          <div class="monthly-summary-staff-exports">
+            <button class="btn btn-outline-primary" type="button" :aria-label="`Xuất ảnh ${staffPayView === 'calendar' ? 'lịch' : 'danh sách'}`" :disabled="reportBusy || hasPendingBatchDrafts || (staffPayView === 'calendar' ? !summary.staffSessions.length : !staffPayPeople.length)" @click="exportStaffPng">
+              {{ staffPngBusy ? 'Đang tạo ảnh…' : `Xuất ảnh ${staffPayView === 'calendar' ? 'lịch' : 'danh sách'}` }}
+            </button>
+            <button class="btn btn-primary" type="button" aria-label="Xuất Excel lương" :disabled="reportBusy || hasPendingBatchDrafts" @click="exportStaffWorkbook">
+              {{ staffWorkbookBusy ? 'Đang tạo Excel…' : 'Xuất Excel lương' }}
+            </button>
+          </div>
+        </div>
+        <p v-if="hasPendingBatchDrafts" class="monthly-summary-footnote monthly-summary-footnote--top">Gửi hoặc sửa các thay đổi đang nhập trước khi xuất để file phản ánh mức lương đã lưu.</p>
         <div class="monthly-summary-cash-grid monthly-summary-cash-grid--three">
-          <article><span>Lương phải trả</span><strong>{{ formatMoney(summary.staffDueTotal) }}</strong></article>
+          <article><span>{{ missingStaffRateCount ? 'Lương đã tính ở dòng đủ mức' : 'Lương phải trả' }}</span><strong>{{ formatMoney(summary.staffDueTotal) }}</strong></article>
           <article><span>Đã trả lũy kế cho kỳ lương</span><strong>{{ formatMoney(summary.staffPaidTotal) }}</strong></article>
-          <article><span>Còn lại</span><strong>{{ formatMoney(staffBalanceTotal) }}</strong></article>
+          <article><span>Còn lại theo mức đã nhập</span><strong>{{ formatMoney(staffBalanceTotal) }}</strong></article>
         </div>
         <p class="monthly-summary-footnote monthly-summary-footnote--top">Đã trả lũy kế gắn với kỳ lương tháng {{ selectedMonthLabel }} và có thể gồm giao dịch ở tháng khác. Tháng này đã chi {{ formatMoney(teacherPaymentsThisMonth) }} cho giáo viên; khoản đó đã nằm trong tổng chi thực tế.</p>
         <div class="monthly-summary-payment-settings">
@@ -889,20 +985,55 @@ onBeforeUnmount(() => { requestVersion += 1 })
         <ul v-if="preparedBatch.issues.length" class="monthly-summary-batch-errors" role="alert">
           <li v-for="issue in preparedBatch.issues" :key="`${issue.key}:${issue.message}`"><strong>{{ issue.label }}:</strong> {{ issue.message }}</li>
         </ul>
-        <div class="monthly-summary-table-wrap">
-          <table class="monthly-summary-table">
-            <thead><tr><th>Lớp</th><th>Nhân sự</th><th>Buổi hoàn tất</th><th>Lương/buổi</th><th>Phải trả</th><th>Đã trả lũy kế</th><th>Còn lại</th><th>Nhập số tiền trả</th></tr></thead>
-            <tbody>
-              <tr v-for="row in summary.staffPays" :key="staffKey(row)">
-                <td data-label="Lớp">{{ row.classCode || row.className }}</td><td data-label="Nhân sự">{{ row.staffName }}</td><td data-label="Buổi hoàn tất">{{ row.sessionCount }}</td>
-                <td data-label="Lương/buổi"><div class="monthly-summary-rate-editor"><input v-model="staffRateDrafts[staffKey(row)]" type="number" min="0" step="1000" :aria-label="`Lương mỗi buổi của ${row.staffName} lớp ${row.className}`" /></div></td>
-                <td data-label="Phải trả">{{ formatMoney(row.amountDue) }}</td><td data-label="Đã trả">{{ formatMoney(row.amountPaid) }}</td>
-                <td data-label="Còn lại">{{ formatMoney(row.balance) }}</td>
-                <td data-label="Nhập số tiền trả"><div class="monthly-summary-payment-editor"><input v-model="paymentDrafts[staffPaymentKey(row)]" type="number" min="1" step="1000" :aria-label="`Số tiền trả cho ${row.staffName} lớp ${row.className}`" /></div></td>
-              </tr>
-              <tr v-if="!summary.staffPays.length"><td colspan="8" class="monthly-summary-table-empty">Không có nhân sự được phân công trong tháng.</td></tr>
-            </tbody>
-          </table>
+        <div class="monthly-summary-staff-view-toggle" role="group" aria-label="Kiểu xem báo cáo lương">
+          <button type="button" :aria-pressed="staffPayView === 'calendar'" :class="{ 'monthly-summary-staff-view-toggle__active': staffPayView === 'calendar' }" @click="staffPayView = 'calendar'">Lịch</button>
+          <button type="button" :aria-pressed="staffPayView === 'list'" :class="{ 'monthly-summary-staff-view-toggle__active': staffPayView === 'list' }" @click="staffPayView = 'list'">Danh sách</button>
+        </div>
+
+        <div v-if="staffPayView === 'calendar'" class="monthly-summary-staff-calendar" aria-label="Lịch phân công nhân sự trong tháng">
+          <div class="monthly-summary-staff-calendar__weekdays" aria-hidden="true"><span v-for="day in ['Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7', 'Chủ nhật']" :key="day">{{ day }}</span></div>
+          <div v-for="(week, weekIndex) in staffCalendarWeeks" :key="`staff-week:${weekIndex}`" class="monthly-summary-staff-calendar__week">
+            <article v-for="day in week" :key="day.dateKey" class="monthly-summary-staff-calendar__day" :class="{ 'monthly-summary-staff-calendar__day--outside': !day.inMonth }">
+              <strong>{{ Number(day.dateKey.slice(-2)) }}</strong>
+              <div class="monthly-summary-staff-calendar__events">
+                <article v-for="session in day.sessions" :key="session.sessionId" class="monthly-summary-staff-calendar__event" :class="`monthly-summary-staff-calendar__event--${session.status.toLowerCase().replace('_', '-')}`">
+                  <strong>{{ formatBusinessTime(session.scheduledStartAt) }}<template v-if="session.scheduledEndAt">–{{ formatBusinessTime(session.scheduledEndAt) }}</template> · {{ session.classCode || session.className }}</strong>
+                  <small>{{ sessionStatusLabel(session.status) }}</small>
+                  <span v-for="person in session.staff" :key="person.staffId">{{ person.staffName }}<small>{{ person.assignmentRole === 'ASSISTANT' ? 'Trợ giảng' : person.assignmentRole === 'TEACHER' ? 'Giáo viên' : 'Nhân sự' }}</small></span>
+                </article>
+              </div>
+            </article>
+          </div>
+          <p v-if="!summary.staffSessions.length" class="monthly-summary-table-empty">Tháng này chưa có buổi nào được phân công cho nhân sự.</p>
+        </div>
+
+        <div v-else class="monthly-summary-staff-people">
+          <article v-for="person in staffPayPeople" :key="person.staffId" class="monthly-summary-staff-person">
+            <button class="monthly-summary-staff-person__summary" type="button" :aria-expanded="expandedStaffIds.includes(person.staffId)" :aria-controls="`staff-pay-details-${person.staffId}`" @click="toggleStaffBreakdown(person.staffId)">
+              <span class="monthly-summary-staff-person__name"><strong>{{ person.staffName }}</strong><small>{{ person.staffCode || 'Chưa có mã' }} · {{ person.assignedSessionCount }} buổi được phân công · {{ person.completedSessionCount }} buổi hoàn tất</small></span>
+              <span><small>Phải trả</small><strong>{{ person.missingRateCount ? 'Chưa đủ mức lương' : formatMoney(person.amountDue) }}</strong></span>
+              <span><small>Đã trả lũy kế</small><strong>{{ formatMoney(person.amountPaid) }}</strong></span>
+              <span><small>Còn lại</small><strong>{{ person.missingRateCount ? 'Chưa đủ mức lương' : formatMoney(person.balance) }}</strong></span>
+              <span class="monthly-summary-staff-person__toggle">{{ expandedStaffIds.includes(person.staffId) ? 'Thu gọn' : 'Chi tiết' }}</span>
+            </button>
+            <div v-if="expandedStaffIds.includes(person.staffId)" :id="`staff-pay-details-${person.staffId}`" class="monthly-summary-staff-person__details">
+              <div class="monthly-summary-table-wrap">
+                <table class="monthly-summary-table">
+                  <thead><tr><th>Lớp</th><th>Buổi hoàn tất</th><th>Lương/buổi</th><th>Phải trả</th><th>Đã trả lũy kế</th><th>Còn lại</th><th>Nhập số tiền trả</th></tr></thead>
+                  <tbody>
+                    <tr v-for="row in person.classRows" :key="staffKey(row)">
+                      <td data-label="Lớp">{{ row.classCode || row.className }}</td><td data-label="Buổi hoàn tất">{{ row.sessionCount }}</td>
+                      <td data-label="Lương/buổi"><div class="monthly-summary-rate-editor"><input v-model="staffRateDrafts[staffKey(row)]" type="number" min="0" step="1000" :aria-label="`Lương mỗi buổi của ${row.staffName} lớp ${row.className}`" /></div><small v-if="row.sessionFee === null" class="monthly-summary-staff-person__missing">Chưa nhập mức lương</small></td>
+                      <td data-label="Phải trả">{{ formatMoney(row.amountDue) }}</td><td data-label="Đã trả lũy kế">{{ formatMoney(row.amountPaid) }}</td>
+                      <td data-label="Còn lại">{{ formatMoney(row.balance) }}</td>
+                      <td data-label="Nhập số tiền trả"><div class="monthly-summary-payment-editor"><input v-model="paymentDrafts[staffPaymentKey(row)]" type="number" min="1" step="1000" :aria-label="`Số tiền trả cho ${row.staffName} lớp ${row.className}`" /></div></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </article>
+          <AppState v-if="!staffPayPeople.length" kind="empty" title="Chưa có nhân sự được phân công" message="Tháng này không có nhân sự nào được gán vào buổi học." />
         </div>
       </section>
 
@@ -1168,6 +1299,44 @@ onBeforeUnmount(() => { requestVersion += 1 })
 .monthly-summary-feedback--error { color: #8b3636; background: #fff0ef; }
 .monthly-summary-empty-note { display: flex; align-items: flex-start; gap: 10px; border: 1px solid #d8e8e3; border-radius: 13px; padding: 13px 15px; color: #315f54; background: #f1f8f5; font-size: 13px; }
 .monthly-summary-empty-note :deep(.app-icon) { flex: 0 0 auto; }
+.monthly-summary-expense-breakdown { margin-top: 20px; border-top: 1px solid var(--color-border); padding-top: 16px; }
+.monthly-summary-expense-breakdown .monthly-summary-section-heading { margin-bottom: 8px; }
+.monthly-summary-expense-breakdown h3 { margin: 0; font-size: 1rem; }
+.monthly-summary-expense-share { display: grid; grid-template-columns: minmax(90px, 220px) 54px; align-items: center; gap: 10px; }
+.monthly-summary-expense-share__track { display: block; height: 8px; overflow: hidden; border-radius: 999px; background: #edf1ef; }
+.monthly-summary-expense-share__track span { display: block; height: 100%; border-radius: inherit; background: #c95050; }
+.monthly-summary-expense-share strong { color: #8d3434; font-size: 11px; }
+.monthly-summary-staff-exports { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.monthly-summary-staff-view-toggle { display: inline-flex; gap: 4px; margin: 0 0 14px; border: 1px solid var(--color-border); border-radius: 10px; padding: 3px; background: #f7faf8; }
+.monthly-summary-staff-view-toggle button { min-height: 34px; border: 0; border-radius: 7px; padding: 6px 13px; color: var(--color-text-secondary); background: transparent; font-size: 12px; font-weight: 650; }
+.monthly-summary-staff-view-toggle button[aria-pressed="true"] { color: var(--color-primary); background: #e6f2ef; box-shadow: inset 0 0 0 1px #d4e8e2; }
+.monthly-summary-staff-calendar { overflow-x: auto; }
+.monthly-summary-staff-calendar__weekdays, .monthly-summary-staff-calendar__week { display: grid; min-width: 840px; grid-template-columns: repeat(7, minmax(118px, 1fr)); }
+.monthly-summary-staff-calendar__weekdays { overflow: hidden; border-radius: 9px 9px 0 0; background: #0e6f7b; color: #fff; }
+.monthly-summary-staff-calendar__weekdays span { padding: 9px 8px; font-size: 11px; font-weight: 700; text-align: center; }
+.monthly-summary-staff-calendar__day { min-width: 0; min-height: 130px; border: 1px solid #e6ece9; padding: 7px; background: #fff; }
+.monthly-summary-staff-calendar__day--outside { background: #f7f9f8; color: #98a4a1; }
+.monthly-summary-staff-calendar__day > strong { display: inline-grid; min-width: 25px; height: 25px; place-items: center; border-radius: 50%; font-size: 11px; }
+.monthly-summary-staff-calendar__events { display: grid; gap: 5px; margin-top: 3px; }
+.monthly-summary-staff-calendar__event { display: grid; gap: 3px; min-width: 0; border-left: 3px solid #0e6f7b; border-radius: 5px; padding: 6px; background: #f1f8f6; }
+.monthly-summary-staff-calendar__event--completed { border-left-color: #198754; background: #eef8f1; }
+.monthly-summary-staff-calendar__event--in-progress { border-left-color: #ba7a18; background: #fff8ea; }
+.monthly-summary-staff-calendar__event strong { overflow-wrap: anywhere; font-size: 10px; }
+.monthly-summary-staff-calendar__event > small { color: var(--color-primary); font-size: 9px; font-weight: 700; }
+.monthly-summary-staff-calendar__event > span { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3px; font-size: 10px; }
+.monthly-summary-staff-calendar__event > span small { color: var(--color-text-secondary); font-size: 9px; }
+.monthly-summary-staff-people { display: grid; gap: 9px; }
+.monthly-summary-staff-person { overflow: hidden; border: 1px solid #dce8e4; border-radius: 12px; background: #fff; }
+.monthly-summary-staff-person__summary { display: grid; width: 100%; grid-template-columns: minmax(190px, 1.5fr) repeat(3, minmax(120px, 1fr)) auto; gap: 14px; align-items: center; border: 0; padding: 13px 15px; color: var(--color-text); background: #f8fbfa; text-align: left; }
+.monthly-summary-staff-person__summary:hover { background: #f1f8f5; }
+.monthly-summary-staff-person__summary > span { display: grid; gap: 3px; }
+.monthly-summary-staff-person__summary strong { font-size: 12px; }
+.monthly-summary-staff-person__summary small { color: var(--color-text-secondary); font-size: 10px; }
+.monthly-summary-staff-person__name strong { font-size: 14px; }
+.monthly-summary-staff-person__toggle { color: var(--color-primary); font-size: 11px; font-weight: 700; white-space: nowrap; }
+.monthly-summary-staff-person__details { border-top: 1px solid #e9efed; padding: 8px 13px; }
+.monthly-summary-staff-person__missing { color: #795719 !important; font-size: 10px; }
+.monthly-summary-staff-person__details .monthly-summary-rate-editor { display: grid; align-items: start; }
 @media (max-width: 1100px) { .monthly-summary-cash-grid, .monthly-summary-cash-grid--five { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 900px) { .monthly-summary-status-grid, .monthly-summary-attendance-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }.monthly-summary-activity-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }.monthly-summary-class-grid { grid-template-columns: 1fr; }.monthly-summary-entry-form__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 767.98px) {
@@ -1175,6 +1344,7 @@ onBeforeUnmount(() => { requestVersion += 1 })
   .monthly-summary-session-card, .monthly-summary-panel { border-radius: 15px; padding: 16px; }.monthly-summary-status-grid { gap: 8px; }.monthly-summary-status { grid-template-columns: auto 1fr auto; gap: 6px; padding: 11px 9px; }.monthly-summary-status__label { font-size: 11px; }
   .monthly-summary-section-heading { align-items: flex-start; }.monthly-summary-section-heading > .btn { white-space: nowrap; font-size: 11px; }.monthly-summary-class-tuition-controls { grid-template-columns: 1fr; }.monthly-summary-tuition-class__summary { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 12px; }.monthly-summary-tuition-class__amount { grid-column: 1; grid-row: 2; }.monthly-summary-tuition-class__chevron { grid-column: 2; grid-row: 1 / span 2; }.monthly-summary-prepaid-status { align-items: flex-start; flex-direction: column; }
   .monthly-summary-navigation { grid-template-columns: 1fr; gap: 10px; }.monthly-summary-navigation__group { max-width: none; }
+  .monthly-summary-staff-exports { width: 100%; justify-content: flex-start; }.monthly-summary-staff-exports .btn { flex: 1; }.monthly-summary-staff-person__summary { grid-template-columns: 1fr 1fr; gap: 10px; }.monthly-summary-staff-person__name { grid-column: 1 / -1; }.monthly-summary-staff-person__toggle { justify-self: end; }
   .monthly-summary-student-filters { grid-template-columns: 1fr; }.monthly-summary-cash-grid, .monthly-summary-cash-grid--three, .monthly-summary-cash-grid--five { grid-template-columns: repeat(2, minmax(0, 1fr)); }.monthly-summary-entry-form__grid { grid-template-columns: 1fr 1fr; }.monthly-summary-entry-form__description { grid-column: span 2; }
 }
 @media (max-width: 430px) { .monthly-summary-controls__refresh-label { display: none; } }
