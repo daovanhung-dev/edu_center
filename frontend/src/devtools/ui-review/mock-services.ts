@@ -953,23 +953,62 @@ export async function updateSessionStudentRoster(input: any) {
   await query(true)
   const session = sessions.find((row) => row.id === input.session_id)
   if (!session) throw new Error('SESSION_NOT_FOUND')
+  if (session.status !== 'SCHEDULED' || new Date(session.scheduled_start_at).getTime() <= Date.now()) {
+    throw new Error('SESSION_ROSTER_CHANGE_NOT_ALLOWED')
+  }
   const previous = session.session_students || []
   const requested = new Set(input.student_ids)
   const protectedIds = new Set(previous.filter((row: any) => attendance.some((item) => item.session_id === session.id && item.student_id === row.student_id)
-    || Object.keys(row.assessment_snapshot || {}).length > 0).map((row: any) => row.student_id))
+    || Object.keys(row.assessment_snapshot || {}).length > 0
+    || row.monthly_fee_snapshot !== null && row.monthly_fee_snapshot !== undefined
+    || row.session_unit_value !== null && row.session_unit_value !== undefined).map((row: any) => row.student_id))
   const nextIds = new Set([...requested, ...protectedIds])
   const removed = previous.filter((row: any) => !nextIds.has(row.student_id))
-  session.session_students = [...nextIds].map((student_id) => ({ student_id }))
-  return { session_id: session.id, added: [...nextIds].filter((id) => !previous.some((row: any) => row.student_id === id)).length, removed: removed.length, retained_with_history: [...protectedIds].filter((id) => !requested.has(id)).length, student_count: session.session_students.length }
+  const existingById = new Map(previous.map((row: any) => [row.student_id, row]))
+  session.session_students = [...nextIds].map((student_id) => existingById.get(student_id) || { student_id })
+  return {
+    session_id: session.id,
+    added: [...nextIds].filter((id) => !previous.some((row: any) => row.student_id === id)).length,
+    removed: removed.length,
+    retained_with_history: [...protectedIds].filter((id) => !requested.has(id)).length,
+    removed_attendances: 0,
+    removed_snapshots: 0,
+    student_count: session.session_students.length,
+  }
 }
 export async function syncSessionStudentRoster(sessionId: string) {
+  await query(true)
   const session = sessions.find((row) => row.id === sessionId)
   if (!session) throw new Error('SESSION_NOT_FOUND')
+  if (session.status !== 'SCHEDULED' || new Date(session.scheduled_start_at).getTime() <= Date.now()) {
+    throw new Error('SESSION_ROSTER_CHANGE_NOT_ALLOWED')
+  }
   const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(session.scheduled_start_at))
-  const target = memberships.filter((row) => row.class_id === session.class_id && row.status === 'ACTIVE'
+  const target = [...new Set(memberships.filter((row) => row.class_id === session.class_id && row.status === 'ACTIVE'
     && row.start_date <= date && (!row.end_date || row.end_date >= date)
-    && row.students?.status === 'ACTIVE').map((row) => row.student_id)
-  return updateSessionStudentRoster({ session_id: sessionId, student_ids: target })
+    && row.students?.status === 'ACTIVE').map((row) => row.student_id))]
+  const targetIds = new Set(target)
+  const previous = session.session_students || []
+  const stale = previous.filter((row: any) => !targetIds.has(row.student_id))
+  const staleIds = new Set(stale.map((row: any) => row.student_id))
+  const removedAttendanceRows = attendance.filter((row) => row.session_id === sessionId && staleIds.has(row.student_id))
+  for (let index = attendance.length - 1; index >= 0; index -= 1) {
+    if (attendance[index].session_id === sessionId && staleIds.has(attendance[index].student_id)) attendance.splice(index, 1)
+  }
+  const removedSnapshots = stale.filter((row: any) => Object.keys(row.assessment_snapshot || {}).length > 0
+    || row.monthly_fee_snapshot !== null && row.monthly_fee_snapshot !== undefined
+    || row.session_unit_value !== null && row.session_unit_value !== undefined).length
+  const existingById = new Map(previous.map((row: any) => [row.student_id, row]))
+  session.session_students = target.map((student_id) => existingById.get(student_id) || { student_id })
+  return {
+    session_id: sessionId,
+    added: target.filter((id) => !previous.some((row: any) => row.student_id === id)).length,
+    removed: stale.length,
+    retained_with_history: 0,
+    removed_attendances: removedAttendanceRows.length,
+    removed_snapshots: removedSnapshots,
+    student_count: session.session_students.length,
+  }
 }
 export async function previewDeleteSession(sessionId: string) {
   await query(true)

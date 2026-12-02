@@ -19,6 +19,7 @@ const publicMessages: Record<string, string> = {
   FORBIDDEN: 'Bạn không có quyền thực hiện thao tác này.',
   STAFF_NOT_FOUND: 'Không tìm thấy hồ sơ nhân sự của tài khoản này.',
   SESSION_NOT_FOUND: 'Không tìm thấy buổi học.',
+  SESSION_ROSTER_CHANGE_NOT_ALLOWED: 'Chỉ có thể thay đổi danh sách học sinh của buổi đang Lên lịch và chưa đến giờ bắt đầu.',
   SESSION_NOT_SCHEDULED: 'Buổi học không còn ở trạng thái có thể bắt đầu.',
   SESSION_NOT_IN_PROGRESS: 'Buổi học không còn ở trạng thái đang diễn ra.',
   SESSION_STAFF_REQUIRED: 'Bạn không được phân công cho buổi học này.',

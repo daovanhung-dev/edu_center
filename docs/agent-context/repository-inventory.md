@@ -261,6 +261,14 @@
 | supabase/functions/admin-session-attendance-finalize/store.test.ts | Supabase / Edge Functions | TypeScript | Test hồi quy cho store. |
 | supabase/functions/admin-session-attendance-finalize/store.ts | Supabase / Edge Functions | TypeScript | File TypeScript thuộc Supabase / Edge Functions: store. |
 | supabase/functions/admin-session-attendance-finalize/types.ts | Supabase / Edge Functions | TypeScript | File TypeScript thuộc Supabase / Edge Functions: types. |
+| supabase/functions/admin-session-roster/deno.json | Supabase / Edge Functions | JSON/config | Cấu hình deno. |
+| supabase/functions/admin-session-roster/deno.lock | Supabase / Edge Functions | Deno lockfile | File Deno lockfile thuộc Supabase / Edge Functions: deno. |
+| supabase/functions/admin-session-roster/handler.test.ts | Supabase / Edge Functions | TypeScript | Kiểm thử handler của route admin-session-roster với phụ thuộc giả lập. |
+| supabase/functions/admin-session-roster/handler.ts | Supabase / Edge Functions | TypeScript | Logic có thể kiểm thử tách biệt cho route: Edge Function admin session roster. |
+| supabase/functions/admin-session-roster/index.ts | Supabase / Edge Functions | TypeScript | HTTP entrypoint cho route: Edge Function admin session roster. |
+| supabase/functions/admin-session-roster/store.test.ts | Supabase / Edge Functions | TypeScript | Test hồi quy cho store. |
+| supabase/functions/admin-session-roster/store.ts | Supabase / Edge Functions | TypeScript | File TypeScript thuộc Supabase / Edge Functions: store. |
+| supabase/functions/admin-session-roster/types.ts | Supabase / Edge Functions | TypeScript | File TypeScript thuộc Supabase / Edge Functions: types. |
 | supabase/functions/admin-session-teachers/deno.json | Supabase / Edge Functions | JSON/config | Cấu hình deno. |
 | supabase/functions/admin-session-teachers/deno.lock | Supabase / Edge Functions | Deno lockfile | File Deno lockfile thuộc Supabase / Edge Functions: deno. |
 | supabase/functions/admin-session-teachers/handler.test.ts | Supabase / Edge Functions | TypeScript | Kiểm thử handler của route admin-session-teachers với phụ thuộc giả lập. |
@@ -387,10 +395,12 @@
 | supabase/migrations/0071_monthly_class_tuition_rates.sql | Supabase / migrations | SQL | Migration schema; đọc toàn bộ thay đổi và migration sau này có thể thay thế object. |
 | supabase/migrations/0072_monthly_tuition_collection_modes.sql | Supabase / migrations | SQL | Migration schema; đọc toàn bộ thay đổi và migration sau này có thể thay thế object. |
 | supabase/migrations/0073_timesheet_monthly_sync_index.sql | Supabase / migrations | SQL | Migration schema; đọc toàn bộ thay đổi và migration sau này có thể thay thế object. |
+| supabase/migrations/0074_admin_session_roster_edge_function.sql | Supabase / migrations | SQL | Migration schema; đọc toàn bộ thay đổi và migration sau này có thể thay thế object. |
 | supabase/seed.sql | Supabase / cấu hình và seed | SQL | Seed cho database local; không dùng làm căn cứ dữ liệu production. |
 | supabase/tests/admin_monthly_session_planning.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra admin monthly session planning bằng fixture database cô lập. |
 | supabase/tests/admin_session_attendance_timesheets.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra admin session attendance timesheets bằng fixture database cô lập. |
 | supabase/tests/admin_session_deletion.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra admin session deletion bằng fixture database cô lập. |
+| supabase/tests/admin_session_roster_api.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra admin session roster api bằng fixture database cô lập. |
 | supabase/tests/backdated_session_creation.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra backdated session creation bằng fixture database cô lập. |
 | supabase/tests/class_teacher_limit.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra class teacher limit bằng fixture database cô lập. |
 | supabase/tests/continuous_learning_rls.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra continuous learning rls bằng fixture database cô lập. |
@@ -409,4 +419,4 @@
 | supabase/tests/student_future_session_roster_sync.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra student future session roster sync bằng fixture database cô lập. |
 | supabase/tests/timesheet_workflow.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra timesheet workflow bằng fixture database cô lập. |
 
-Tổng: 402 đường dẫn có trong inventory.
+Tổng: 412 đường dẫn có trong inventory.

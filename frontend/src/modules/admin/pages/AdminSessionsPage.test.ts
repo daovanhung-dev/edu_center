@@ -23,6 +23,8 @@ const mockState = vi.hoisted(() => ({
   getClassSchedulesForClasses: vi.fn(),
   getClassMembershipsForSessionDate: vi.fn(),
   getClassActiveRosterSize: vi.fn(),
+  syncSessionStudentRoster: vi.fn(),
+  updateSessionStudentRoster: vi.fn(),
   updateSessionOccurrence: vi.fn(),
   correctSessionSchedule: vi.fn(),
   correctSessionLearning: vi.fn(),
@@ -73,6 +75,8 @@ vi.mock('@/services/data-queries', () => ({
 
 vi.mock('@/services/commands', () => ({
   updateSessionOccurrence: mockState.updateSessionOccurrence,
+  syncSessionStudentRoster: mockState.syncSessionStudentRoster,
+  updateSessionStudentRoster: mockState.updateSessionStudentRoster,
   correctSessionSchedule: mockState.correctSessionSchedule,
   correctSessionLearning: mockState.correctSessionLearning,
   correctCompletedSession: mockState.correctCompletedSession,
@@ -258,6 +262,8 @@ describe('AdminSessionsPage calendar', () => {
     mockState.getClassSchedulesForClasses.mockReset().mockResolvedValue([])
     mockState.getClassMembershipsForSessionDate.mockReset().mockResolvedValue([])
     mockState.getClassActiveRosterSize.mockReset().mockResolvedValue(0)
+    mockState.syncSessionStudentRoster.mockReset().mockResolvedValue({ session_id: 'qa-session-1', added: 0, removed: 0, retained_with_history: 0, removed_attendances: 0, removed_snapshots: 0, student_count: 0 })
+    mockState.updateSessionStudentRoster.mockReset().mockResolvedValue({ session_id: 'qa-session-1', added: 0, removed: 0, retained_with_history: 0, removed_attendances: 0, removed_snapshots: 0, student_count: 0 })
     mockState.updateSessionOccurrence.mockReset().mockResolvedValue(undefined)
     mockState.correctSessionSchedule.mockReset().mockResolvedValue(undefined)
     mockState.correctSessionLearning.mockReset().mockResolvedValue({ session_id: 'qa-session-1', students_updated: 1 })
@@ -952,7 +958,8 @@ describe('AdminSessionsPage calendar', () => {
       if (!detail) throw new Error('Selected past session detail modal not found')
       expect((detail.get('input[type="datetime-local"]').element as HTMLInputElement).disabled).toBe(false)
       expect(pageAndBodyText(wrapper)).toContain('Lưu phân công buổi này')
-      expect(pageAndBodyText(wrapper)).toContain('Sửa danh sách học sinh')
+      expect(pageAndBodyText(wrapper)).not.toContain('Sửa danh sách học sinh')
+      expect(pageAndBodyText(wrapper)).not.toContain('Đồng bộ học sinh theo lớp')
       expect(pageAndBodyText(wrapper)).toContain('Sửa nội dung, điểm danh và đánh giá')
       expect(detail.text()).toContain(status)
       expect(pageAndBodyText(wrapper)).toContain('Xóa buổi học')
@@ -1406,30 +1413,121 @@ describe('AdminSessionsPage calendar', () => {
     expect((getPageOrBody(wrapper, '#admin-timesheet-decision-qa-teacher-2').element as HTMLSelectElement).value).toBe('false')
   })
 
-  it('keeps learning edits and prevents roster sync until those edits are saved', async () => {
-    const pastDate = addCalendarDays(getBusinessDateKey(new Date()), -1)
-    const session = { ...makeSession('qa-session-roster-guard', 'Lớp Roster QA', '10:00', '12:00', pastDate), status: 'COMPLETED' as const }
-    const sourceRow = {
+  it.each([
+    ['SCHEDULED', -1],
+    ['IN_PROGRESS', 1],
+    ['COMPLETED', 1],
+    ['CANCELLED', 1],
+  ] as const)('hides both roster change actions for %s sessions outside the future scheduled window', async (status, dayOffset) => {
+    const date = addCalendarDays(getBusinessDateKey(new Date()), dayOffset)
+    const session = { ...makeSession(`qa-session-roster-guard-${status}`, 'Lớp Roster QA', '10:00', '12:00', date), status }
+    mockState.getMySessions.mockResolvedValue([session])
+    mockState.getSessionStudents.mockResolvedValue([{
       student_id: 'qa-student-roster-guard',
       students: { full_name: 'QA Học sinh Roster', student_code: 'QA-ST-ROSTER' },
       assessment_snapshot: {},
-      student_attendances: [{ status: 'PRESENT', homework_score: 6 }],
-    }
-    mockState.getMySessions.mockResolvedValue([session])
-    mockState.getSessionStudents.mockResolvedValue([sourceRow])
+      student_attendances: [],
+    }])
     const wrapper = mountPage()
     await flushPromises()
 
-    await clickButtonWithText(wrapper, 'Hiện lịch sử')
+    if (dayOffset < 0 || status === 'CANCELLED') await clickButtonWithText(wrapper, 'Hiện lịch sử')
+    const event = wrapper.find('.calendar-event')
+    if (!event.exists()) throw new Error('QA session calendar event not found')
+    await event.trigger('click')
+    await flushPromises()
+
+    expect(pageAndBodyText(wrapper)).not.toContain('Sửa danh sách học sinh')
+    expect(pageAndBodyText(wrapper)).not.toContain('Đồng bộ học sinh theo lớp')
+    expect(mockState.syncSessionStudentRoster).not.toHaveBeenCalled()
+    expect(mockState.updateSessionStudentRoster).not.toHaveBeenCalled()
+  })
+
+  it('shows roster changes only for future scheduled sessions and warns before removing stale learning data', async () => {
+    const futureDate = addCalendarDays(getBusinessDateKey(new Date()), 1)
+    const session = makeSession('qa-session-roster-future', 'Lớp Roster QA', '10:00', '12:00', futureDate)
+    const staleStudent = {
+      id: 'qa-roster-stale',
+      student_id: 'qa-student-stale',
+      students: { full_name: 'QA Học sinh Cũ', student_code: 'QA-ST-OLD' },
+      assessment_snapshot: { homework_score: 6 },
+      student_attendances: [{ id: 'qa-attendance-stale', status: 'PRESENT' }],
+      monthly_fee_snapshot: 50000,
+      session_unit_value: 10000,
+    }
+    mockState.getMySessions.mockResolvedValue([session])
+    mockState.getSessionStudents.mockResolvedValueOnce([staleStudent]).mockResolvedValueOnce([])
+    mockState.getClassMembershipsForSessionDate.mockResolvedValue([{
+      id: 'qa-membership-current',
+      class_id: 'qa-class-1',
+      student_id: 'qa-student-current',
+      start_date: getBusinessDateKey(new Date()),
+      end_date: null,
+      status: 'ACTIVE',
+      students: { id: 'qa-student-current', student_code: 'QA-ST-CURRENT', full_name: 'QA Học sinh Hiện tại', status: 'ACTIVE' },
+    }])
+    mockState.syncSessionStudentRoster.mockResolvedValue({
+      session_id: session.id,
+      added: 1,
+      removed: 1,
+      retained_with_history: 0,
+      removed_attendances: 1,
+      removed_snapshots: 1,
+      student_count: 1,
+    })
+    const wrapper = mountPage()
+    await flushPromises()
+
     await wrapper.get('.calendar-event').trigger('click')
     await flushPromises()
-    await clickButtonWithText(wrapper, 'Sửa nội dung, điểm danh và đánh giá')
-    await getPageOrBody(wrapper, '#admin-homework-qa-student-roster-guard').setValue('9')
+    expect(pageAndBodyText(wrapper)).toContain('Sửa danh sách học sinh')
     await clickButtonWithText(wrapper, 'Đồng bộ học sinh theo lớp')
+    await flushPromises()
 
-    expect(pageAndBodyText(wrapper)).toContain('Hãy lưu nội dung, điểm danh và đánh giá đang sửa trước khi thay đổi danh sách học sinh.')
-    expect(findAllPageOrBody(wrapper, '.app-modal').some((modal) => modal.text().includes('Đồng bộ học sinh của buổi học?'))).toBe(false)
-    expect((getPageOrBody(wrapper, '#admin-homework-qa-student-roster-guard').element as HTMLInputElement).value).toBe('9')
+    expect(pageAndBodyText(wrapper)).toContain('Attendance (1)')
+    expect(pageAndBodyText(wrapper)).toContain('snapshot học tập/học phí (1)')
+    expect(mockState.syncSessionStudentRoster).not.toHaveBeenCalled()
+    await clickButtonWithText(wrapper, 'Đồng bộ danh sách')
+    await flushPromises()
+
+    expect(mockState.syncSessionStudentRoster).toHaveBeenCalledWith(session.id)
+    expect(mockState.toastSuccess).toHaveBeenCalledWith('Đã đồng bộ: thêm 1, xóa 1; đã xóa 1 bản ghi điểm danh và 1 snapshot.')
+  })
+
+  it('prevents saving a roster after the scheduled start time has passed', async () => {
+    const futureDate = addCalendarDays(getBusinessDateKey(new Date()), 1)
+    const session = makeSession('qa-session-roster-start-boundary', 'Lớp Roster QA', '10:00', '12:00', futureDate)
+    mockState.getMySessions.mockResolvedValue([session])
+    mockState.getClassMembershipsForSessionDate.mockResolvedValue([])
+    const wrapper = mountPage()
+    await flushPromises()
+    await wrapper.get('.calendar-event').trigger('click')
+    await flushPromises()
+    await clickButtonWithText(wrapper, 'Sửa danh sách học sinh')
+    await flushPromises()
+
+    vi.setSystemTime(new Date(`${futureDate}T10:00:00+07:00`))
+    await clickButtonWithText(wrapper, 'Lưu danh sách')
+
+    expect(mockState.updateSessionStudentRoster).not.toHaveBeenCalled()
+  })
+
+  it('prevents syncing a roster after the scheduled start time has passed', async () => {
+    const futureDate = addCalendarDays(getBusinessDateKey(new Date()), 1)
+    const session = makeSession('qa-session-roster-sync-boundary', 'Lớp Roster QA', '10:00', '12:00', futureDate)
+    mockState.getMySessions.mockResolvedValue([session])
+    const wrapper = mountPage()
+    await flushPromises()
+    await wrapper.get('.calendar-event').trigger('click')
+    await flushPromises()
+    await clickButtonWithText(wrapper, 'Đồng bộ học sinh theo lớp')
+    await flushPromises()
+
+    vi.setSystemTime(new Date(`${futureDate}T10:00:00+07:00`))
+    await clickButtonWithText(wrapper, 'Đồng bộ danh sách')
+
+    expect(mockState.syncSessionStudentRoster).not.toHaveBeenCalled()
+    expect(pageAndBodyText(wrapper)).toContain('Chỉ có thể thay đổi danh sách học sinh của buổi đang Lên lịch và chưa đến giờ bắt đầu.')
   })
 
   it('requires an attendance status and retains edits after a failed historical correction', async () => {

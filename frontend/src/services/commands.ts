@@ -982,22 +982,23 @@ export interface SessionRosterMutationResult {
   added: number
   removed: number
   retained_with_history: number
+  removed_attendances: number
+  removed_snapshots: number
   student_count: number
 }
 
 export async function updateSessionStudentRoster(input: { session_id: string; student_ids: string[] }): Promise<SessionRosterMutationResult> {
-  const { data, error } = await supabase.rpc('admin_update_session_student_roster', {
-    p_session_id: input.session_id,
-    p_student_ids: input.student_ids,
+  return invokeFunction<{ operation: 'update'; session_id: string; student_ids: string[] }, SessionRosterMutationResult>('admin-session-roster', {
+    operation: 'update',
+    session_id: input.session_id,
+    student_ids: input.student_ids,
   })
-  if (error) throw error
-  return data as SessionRosterMutationResult
 }
 
 export async function syncSessionStudentRoster(sessionId: string): Promise<SessionRosterMutationResult> {
-  const { data, error } = await supabase.rpc('admin_sync_session_student_roster', { p_session_id: sessionId })
-  if (error) throw error
-  return data as SessionRosterMutationResult
+  return invokeFunction<{ operation: 'sync'; session_id: string }, SessionRosterMutationResult>(
+    'admin-session-roster', { operation: 'sync', session_id: sessionId },
+  )
 }
 
 export async function deleteSession(sessionId: string): Promise<DeleteSessionResult> {

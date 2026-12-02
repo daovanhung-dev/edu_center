@@ -124,6 +124,7 @@ const knownCodes = [
   "STUDENT_NOT_FOUND",
   "FEATURE_DISABLED",
   "SESSION_LOCKED",
+  "SESSION_ROSTER_CHANGE_NOT_ALLOWED",
   "ATTENDANCE_STATUS_REQUIRED",
   "STUDENT_NOT_IN_SESSION",
   "INVALID_HOMEWORK_SCORE",
@@ -183,6 +184,7 @@ const publicMessages: Record<string, string> = {
   PARENT_LOGIN_DISABLED: "Đăng nhập phụ huynh đã ngừng hỗ trợ. Vui lòng dùng tài khoản học sinh của con.",
   SESSION_NOT_COMPLETED: "Chỉ có thể gửi chấm công sau khi buổi học hoàn thành.",
   SESSION_CANCELLED: "Buổi học đã hủy nên không thể sửa phân công hoặc chấm công.",
+  SESSION_ROSTER_CHANGE_NOT_ALLOWED: "Chỉ có thể thay đổi danh sách học sinh của buổi đang Lên lịch và chưa đến giờ bắt đầu.",
   ADMIN_ATTENDANCE_ASSIGNMENTS_LOCKED: "Phân công buổi đã chốt không thể sửa trong trạng thái hiện tại. Hãy tải lại buổi học.",
   CLASS_TEACHER_LIMIT: "Mỗi lớp được phân công tối đa 5 giáo viên đang hoạt động.",
   DUPLICATE_TEACHER: "Mỗi giáo viên chỉ được phân công một lần.",
@@ -368,6 +370,7 @@ export function fromError(
     : classified.code === "SESSION_NOT_FOUND"
     ? 404
     : classified.code === "ROOM_RENTAL_CONFLICT" ||
+        classified.code === "SESSION_ROSTER_CHANGE_NOT_ALLOWED" ||
         classified.code === "ROOM_REQUIRED_FOR_OVERLAP" ||
         classified.code === "ROOM_ALREADY_BOOKED" ||
         classified.code === "SCHEDULE_CONFLICT" ||

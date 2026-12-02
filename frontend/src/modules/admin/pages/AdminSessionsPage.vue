@@ -315,6 +315,12 @@ const selectedSessionTeacherBaseIds = computed(() => selected.value
   : new Set<string>())
 const selectedSessionTeacherCount = computed(() => selectedTeacherCount(selectedSessionTeacherBaseIds.value, selectedTeacherIds.value))
 const canEditSelectedSession = computed(() => !!selected.value && selected.value.status !== 'CANCELLED')
+function isRosterEditableNow(session: SessionRow | null | undefined) {
+  return !!session
+    && session.status === 'SCHEDULED'
+    && Date.parse(session.scheduled_start_at) > Date.now()
+}
+const canChangeSelectedRoster = computed(() => isRosterEditableNow(selected.value))
 const canEditSelectedLearning = computed(() => !!selected.value
   && selected.value.status !== 'CANCELLED'
   && (selected.value.status !== 'SCHEDULED' || Date.parse(selected.value.scheduled_start_at) <= Date.now()))
@@ -385,14 +391,22 @@ const rosterSyncDelta = computed(() => {
   const targetIds = new Set(sessionRosterCandidates.value.map((row) => row.student_id))
   const additions = [...targetIds].filter((studentId) => !currentIds.has(studentId)).length
   const staleRows = students.value.filter((row) => !targetIds.has(row.student_id))
-  const retained = staleRows.filter(sessionStudentHasHistory).length
-  return { additions, removals: staleRows.length - retained, retained }
+  const removedAttendances = staleRows.reduce((count, row) => count + (row.student_attendances?.length || 0), 0)
+  const removedSnapshots = staleRows.filter((row) => {
+    const snapshot = row.assessment_snapshot
+    return Boolean(snapshot && Object.keys(snapshot).length)
+      || (row.monthly_fee_snapshot !== null && row.monthly_fee_snapshot !== undefined)
+      || (row.session_unit_value !== null && row.session_unit_value !== undefined)
+  }).length
+  return { additions, removals: staleRows.length, removedAttendances, removedSnapshots }
 })
 
 function sessionStudentHasHistory(row: any) {
   const snapshot = row.assessment_snapshot
   const hasAssessment = snapshot && typeof snapshot === 'object' && Object.keys(snapshot).length > 0
-  return Boolean(attendanceRecordForStudent(row) || hasAssessment)
+  const hasFinanceSnapshot = (row.monthly_fee_snapshot !== null && row.monthly_fee_snapshot !== undefined)
+    || (row.session_unit_value !== null && row.session_unit_value !== undefined)
+  return Boolean(attendanceRecordForStudent(row) || hasAssessment || hasFinanceSnapshot)
 }
 
 function attendanceRecordForStudent(row: { student_attendances?: unknown } | null | undefined): Record<string, unknown> | null {
@@ -1370,12 +1384,17 @@ async function loadSessionRosterCandidates(session: SessionRow, force = false) {
 }
 
 async function openRosterEditor() {
-  if (!selected.value || !canEditSelectedSession.value) return
+  if (!selected.value || !isRosterEditableNow(selected.value)) return
   const session = selected.value
   rosterEditorLoading.value = true
   rosterEditorError.value = ''
   try {
     await loadSessionRosterCandidates(session, true)
+    if (selected.value?.id !== session.id) return
+    if (!isRosterEditableNow(session)) {
+      toast.error(userErrorMessage(new Error('SESSION_ROSTER_CHANGE_NOT_ALLOWED')))
+      return
+    }
     const eligibleIds = new Set(sessionRosterCandidates.value.map((row) => row.student_id))
     selectedRosterStudentIds.value = students.value
       .map((row) => row.student_id)
@@ -1403,7 +1422,7 @@ function blockRosterSaveWithPendingLearningEdits() {
 }
 
 async function saveSelectedRoster() {
-  if (!selected.value || rosterEditorBusy.value || !canEditSelectedSession.value) return
+  if (!selected.value || rosterEditorBusy.value || !isRosterEditableNow(selected.value)) return
   if (blockRosterSaveWithPendingLearningEdits()) return
   rosterEditorBusy.value = true
   rosterEditorError.value = ''
@@ -1423,17 +1442,23 @@ async function saveSelectedRoster() {
 }
 
 async function prepareSessionRosterSync() {
-  if (!selected.value || !canEditSelectedSession.value) return
+  const session = selected.value
+  if (!session || !isRosterEditableNow(session)) return
   if (blockRosterSaveWithPendingLearningEdits()) return
   rosterEditorError.value = ''
   try {
-    await loadSessionRosterCandidates(selected.value, true)
+    await loadSessionRosterCandidates(session, true)
+    if (selected.value?.id !== session.id) return
+    if (!isRosterEditableNow(session)) {
+      toast.error(userErrorMessage(new Error('SESSION_ROSTER_CHANGE_NOT_ALLOWED')))
+      return
+    }
     confirmActionType.value = 'sync-session-roster'
     confirmDetails.value = {
       title: 'Đồng bộ học sinh của buổi học?',
-      message: `Danh sách sẽ khớp với thành viên ACTIVE có membership hiệu lực trong lớp vào ngày ${formatBusinessDate(selectedSessionDate.value)}.`,
-      itemName: `${className(selected.value)} · ${formatDateTime(selected.value.scheduled_start_at)}`,
-      warning: `Ước tính thêm ${rosterSyncDelta.value.additions}, gỡ ${rosterSyncDelta.value.removals}. Buổi học sẽ giữ nguyên mọi dòng đã có điểm danh, đánh giá hoặc dữ liệu được bảo vệ.`,
+      message: `Danh sách sẽ khớp với thành viên ACTIVE có membership hiệu lực trong lớp vào ngày ${formatBusinessDate(getBusinessDateKey(session.scheduled_start_at))}.`,
+      itemName: `${className(session)} · ${formatDateTime(session.scheduled_start_at)}`,
+      warning: `Ước tính thêm ${rosterSyncDelta.value.additions}, xóa ${rosterSyncDelta.value.removals}. Attendance (${rosterSyncDelta.value.removedAttendances}) và snapshot học tập/học phí (${rosterSyncDelta.value.removedSnapshots}) trên các dòng bị xóa cũng sẽ mất. Lịch thu trước liên quan có thể cần xác nhận lại.`,
       confirmLabel: 'Đồng bộ danh sách',
       destructive: rosterSyncDelta.value.removals > 0,
     }
@@ -1446,6 +1471,10 @@ async function prepareSessionRosterSync() {
 
 async function syncSelectedSessionRoster() {
   if (!selected.value) return
+  if (!isRosterEditableNow(selected.value)) {
+    deleteError.value = userErrorMessage(new Error('SESSION_ROSTER_CHANGE_NOT_ALLOWED'))
+    return
+  }
   if (blockRosterSaveWithPendingLearningEdits()) {
     deleteError.value = rosterEditorError.value
     return
@@ -1457,7 +1486,7 @@ async function syncSelectedSessionRoster() {
     confirmOpen.value = false
     rosterEditorOpen.value = false
     selectedRosterStudentIds.value = []
-    toast.success(`Đã đồng bộ: thêm ${result.added}, gỡ ${result.removed}, giữ ${result.retained_with_history} dòng có lịch sử.`)
+    toast.success(`Đã đồng bộ: thêm ${result.added}, xóa ${result.removed}; đã xóa ${result.removed_attendances} bản ghi điểm danh và ${result.removed_snapshots} snapshot.`)
     await refreshSelectedRoster(sessionId)
     sessionRosterCandidates.value = []
     sessionRosterCandidateSessionId.value = ''
@@ -3667,7 +3696,7 @@ watch(sessionFormIsBackdated, (isBackdated) => {
           </section>
           <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3 mb-2">
             <h3 class="h6 mb-0">Học sinh và kết quả</h3>
-            <div v-if="canEditSelectedSession && !adminAttendanceTakenOver" class="d-flex gap-2">
+            <div v-if="canChangeSelectedRoster && !adminAttendanceTakenOver" class="d-flex gap-2">
               <button class="btn btn-outline-primary btn-sm" :disabled="rosterEditorLoading || rosterEditorBusy" @click="openRosterEditor">{{ rosterEditorLoading ? 'Đang tải lớp…' : 'Sửa danh sách học sinh' }}</button>
               <button class="btn btn-outline-success btn-sm" :disabled="rosterEditorLoading || rosterEditorBusy || rosterEditorOpen" @click="prepareSessionRosterSync">Đồng bộ học sinh theo lớp</button>
             </div>

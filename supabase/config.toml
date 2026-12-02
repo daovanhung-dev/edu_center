@@ -24,6 +24,9 @@ verify_jwt = true
 [functions.admin-session-teachers]
 verify_jwt = true
 
+[functions.admin-session-roster]
+verify_jwt = true
+
 [functions.timesheet-submit]
 verify_jwt = true
 

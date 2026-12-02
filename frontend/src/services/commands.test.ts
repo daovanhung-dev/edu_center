@@ -27,10 +27,12 @@ import {
   setCompletedSessionTimesheets,
   submitParentFeedback,
   syncTimesheetsFromSchedule,
+  syncSessionStudentRoster,
   updateClassMembershipStartDateAndSyncFutureRosters,
   updateMyStaffProfile,
   updateSessionTeachers,
   updateSessionOccurrence,
+  updateSessionStudentRoster,
   updateTimesheetStatus,
 } from './commands'
 
@@ -244,6 +246,19 @@ describe('session room scheduling commands', () => {
       operation: 'update_assignment',
       session_id: 'qa-session',
       staff_ids: ['qa-teacher-1', 'qa-teacher-2'],
+    })
+    expect(mockState.rpc).not.toHaveBeenCalled()
+  })
+
+  it('routes roster editing and synchronization through the guarded session-roster Edge Function', async () => {
+    await updateSessionStudentRoster({ session_id: 'qa-session', student_ids: ['qa-student-1'] })
+    await syncSessionStudentRoster('qa-session')
+
+    expect(mockState.invokeFunction).toHaveBeenNthCalledWith(1, 'admin-session-roster', {
+      operation: 'update', session_id: 'qa-session', student_ids: ['qa-student-1'],
+    })
+    expect(mockState.invokeFunction).toHaveBeenNthCalledWith(2, 'admin-session-roster', {
+      operation: 'sync', session_id: 'qa-session',
     })
     expect(mockState.rpc).not.toHaveBeenCalled()
   })

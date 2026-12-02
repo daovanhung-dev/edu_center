@@ -382,6 +382,9 @@ describe('session attendance PostgREST relation', () => {
     ])
     expect(rows.map((row) => row.attendance_relation_shape)).toEqual(['object', 'array', 'empty', 'empty'])
     expect(mockState.calls).toContainEqual({ table: 'session_students', method: 'eq', args: ['session_id', 'qa-session'] })
+    const rosterSelection = mockState.selections.find((selection) => selection.table === 'session_students')
+    expect(rosterSelection?.columns).toContain('monthly_fee_snapshot')
+    expect(rosterSelection?.columns).toContain('session_unit_value')
   })
 
   it('counts attendance rows when the one-to-one relation is an object, array, or null', async () => {

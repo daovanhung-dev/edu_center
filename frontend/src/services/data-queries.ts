@@ -295,6 +295,8 @@ export interface SessionStudentQueryRow {
   id: string
   student_id: string
   assessment_snapshot?: Record<string, unknown> | null
+  monthly_fee_snapshot?: number | string | null
+  session_unit_value?: number | string | null
   students?: { student_code?: string | null; full_name?: string | null } | null
   student_attendances: Array<Record<string, unknown>>
   attendance_relation_shape: SessionStudentAttendanceRelationShape
@@ -619,7 +621,7 @@ export async function getMyStudent() {
 
 export async function getSessionStudents(sessionId: string): Promise<SessionStudentQueryRow[]> {
   const rows = await unwrap<any[]>(supabase.from('session_students')
-    .select('id,student_id,assessment_snapshot,students(student_code,full_name),student_attendances(id,status,late_minutes,absence_reason,homework_score,homework_note,understanding_score,attitude_score,positive_feedback_count,positive_feedback_raw,comment,updated_at)')
+    .select('id,student_id,assessment_snapshot,monthly_fee_snapshot,session_unit_value,students(student_code,full_name),student_attendances(id,status,late_minutes,absence_reason,homework_score,homework_note,understanding_score,attitude_score,positive_feedback_count,positive_feedback_raw,comment,updated_at)')
     .eq('session_id', sessionId)
     .order('created_at'))
 

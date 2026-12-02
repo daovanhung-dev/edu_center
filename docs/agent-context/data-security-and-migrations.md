@@ -36,7 +36,7 @@ Import assessment có thể giữ hàng nguồn kể cả khi chưa có attendan
 
 ## Lịch sử migration trong repo
 
-Migration phải được đọc theo thứ tự và kiểm tra migration sau có `CREATE OR REPLACE`, revoke/grant hoặc thay đổi cùng object. Các RPC trong phần này là lịch sử schema/implementation legacy; không tạo hoặc gọi chúng cho thay đổi mới. Hiện repo có `0001–0073`:
+Migration phải được đọc theo thứ tự và kiểm tra migration sau có `CREATE OR REPLACE`, revoke/grant hoặc thay đổi cùng object. Các RPC trong phần này là lịch sử schema/implementation legacy; không tạo hoặc gọi chúng cho thay đổi mới. Hiện repo có `0001–0074`:
 
 - `0001–0006`: extension, enum, Auth/profile, RBAC, hồ sơ student/staff và danh mục học thuật/lớp.
 - `0007–0019`: mô hình ClassMonth/session/attendance/timesheet và các bảng tài chính/notification/audit/function/RLS/index/seed của giai đoạn đầu. Phần tháng và tài chính hiện là lịch sử hoặc bị khóa khỏi app.
@@ -68,6 +68,7 @@ Migration phải được đọc theo thứ tự và kiểm tra migration sau c�
 - `0071`: thêm giá học phí/buổi theo lớp/tháng và giảm giá theo học sinh/lớp/tháng từ 11/2026; thêm liên kết khoản thu tới giá lớp, giữ nguyên dữ liệu và liên kết học phí legacy. Bảng mới bật RLS chỉ đọc qua `ACADEMIC_VIEW`; ghi và audit đi qua Edge Function `admin-monthly-finance`.
 - `0072`: thêm loại thu sau/thu trước và xác nhận lịch theo lớp/kỳ; RLS chỉ đọc qua `ACADEMIC_VIEW`, Edge Function `admin-monthly-finance` ghi và audit. Trigger nội bộ tự xóa xác nhận khi session, roster, membership, attendance nguồn hoặc trạng thái học sinh ảnh hưởng cách tính đổi.
 - `0073`: thêm partial index cho `sessions.scheduled_start_at` trên buổi `COMPLETED`, hỗ trợ lọc buổi theo tháng khi tổng hợp/đồng bộ timesheet; không thay đổi dữ liệu hay quyền.
+- `0074`: thu hồi quyền gọi RPC roster legacy; thao tác sửa/đồng bộ roster của Admin chạy qua `admin-session-roster`, giới hạn buổi `SCHEDULED` chưa bắt đầu và ghi dữ liệu nguyên tử/audit.
 
 Không sửa, xóa hoặc đổi số migration đã có thể chạy ở môi trường khác. Thay đổi schema bằng migration tiếp theo. Migration production cần nằm trong phạm vi công việc và phải kiểm tra target/backup/migration history trực tiếp; local test không cần áp vào production.
 
@@ -79,6 +80,7 @@ Không sửa, xóa hoặc đổi số migration đã có thể chạy ở môi t
 - `session-start`, `session-complete`, `session-learning-update` hiện xác thực teacher rồi gọi RPC service-only legacy; không mở rộng cách làm này. `admin-month-week-template-addition` xác thực Admin có `CLASS_MANAGE`, dựng planner trong `pg_temp` của transaction hiện hành, rồi ghi buổi/roster/audit trực tiếp, không gọi PostgREST RPC; dùng mẫu Edge Function này cho luồng mới cần thay RPC.
 - `admin-room-rentals` xác thực role Admin/ROOT_ADMIN, kiểm tra giáo viên đang hoạt động, khóa cạnh tranh lịch, ghi các lượt tháng toàn bộ hoặc từ chối toàn bộ, và giữ hủy/audit trong cùng transaction; không gọi RPC API.
 - `admin-session-teachers` thay caller RPC cho phân công, quyết định công và đọc `timesheet_eligible`; kiểm tra quyền trong transaction PostgreSQL trực tiếp, giữ audit, đồng bộ timesheet và không ghi attendance/roster khi sửa phân công. Sau thay đổi phân công buổi đã chốt, function tạo yêu cầu `PENDING` cho giáo viên hiện phân công nếu chưa có timesheet.
+- `admin-session-roster` thay hai caller RPC quản lý roster; kiểm tra Admin/ROOT_ADMIN cùng `CLASS_MANAGE`, khóa và xác nhận buổi vẫn `SCHEDULED` chưa bắt đầu trong PostgreSQL, rồi cập nhật danh sách trong transaction. Đồng bộ loại học sinh stale cùng attendance/snapshot; sửa thủ công vẫn giữ dòng có lịch sử.
 - `timesheet-submit` ghi yêu cầu của giáo viên trực tiếp qua Edge Function. `timesheet-review` duyệt/từ chối đơn lẻ, duyệt tất cả `PENDING` trong tháng, sửa trạng thái kèm lý do audit, và đồng bộ tháng theo phân công buổi cho các session hoàn tất có đủ attendance. Không mở rộng caller RPC.
 - `student-ai-tutor` kiểm tra học sinh/session; chỉ gửi prompt và ngữ cảnh học được cho phép. `teacher-comment-optimize` gửi comment giáo viên tới Gemini; coi đây là dữ liệu truyền cho dịch vụ bên ngoài.
 - Đọc handler/index/config cụ thể trước khi sửa. Không dùng danh sách function trong báo cáo cũ để kết luận endpoint production hiện còn deploy hay không.
