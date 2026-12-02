@@ -11,16 +11,12 @@ const mocks = vi.hoisted(() => ({
   getMonthlyFinanceSummary: vi.fn(),
   getMonthlySummary: vi.fn(),
   downloadMonthlySummaryWorkbook: vi.fn(),
+  applyMonthlyFinanceBatch: vi.fn(),
   copyPreviousMonthlyFinanceRates: vi.fn(),
-  saveMonthlyClassTuitionRate: vi.fn(),
-  saveMonthlyStudentTuitionDiscount: vi.fn(),
-  saveMonthlyTuitionCollectionMode: vi.fn(),
   confirmMonthlyPrepaidSchedule: vi.fn(),
-  saveMonthlyStaffRate: vi.fn(),
-  recordMonthlyFinancePayment: vi.fn(),
   createMonthlyFinanceEntry: vi.fn(),
 }))
-vi.mock('vue-router', () => ({ useRoute: () => mocks.route, useRouter: () => mocks.router }))
+vi.mock('vue-router', () => ({ useRoute: () => mocks.route, useRouter: () => mocks.router, onBeforeRouteUpdate: vi.fn() }))
 vi.mock('@/services/data-queries', () => ({
   getMonthlyLearningSummary: mocks.getMonthlyLearningSummary,
   getMonthlyFinanceSummary: mocks.getMonthlyFinanceSummary,
@@ -31,13 +27,9 @@ vi.mock('@/modules/admin/utils/monthly-summary-export', () => ({
 }))
 vi.mock('@/services/commands', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/services/commands')>(),
+  applyMonthlyFinanceBatch: mocks.applyMonthlyFinanceBatch,
   copyPreviousMonthlyFinanceRates: mocks.copyPreviousMonthlyFinanceRates,
-  saveMonthlyClassTuitionRate: mocks.saveMonthlyClassTuitionRate,
-  saveMonthlyStudentTuitionDiscount: mocks.saveMonthlyStudentTuitionDiscount,
-  saveMonthlyTuitionCollectionMode: mocks.saveMonthlyTuitionCollectionMode,
   confirmMonthlyPrepaidSchedule: mocks.confirmMonthlyPrepaidSchedule,
-  saveMonthlyStaffRate: mocks.saveMonthlyStaffRate,
-  recordMonthlyFinancePayment: mocks.recordMonthlyFinancePayment,
   createMonthlyFinanceEntry: mocks.createMonthlyFinanceEntry,
 }))
 
@@ -126,16 +118,16 @@ describe('AdminMonthlySummaryPage child screens', () => {
     mocks.getMonthlyFinanceSummary.mockReset().mockImplementation(async (monthKey: string) => summary(monthKey))
     mocks.getMonthlySummary.mockReset().mockImplementation(async (monthKey: string) => summary(monthKey))
     mocks.downloadMonthlySummaryWorkbook.mockReset().mockResolvedValue(undefined)
+    mocks.applyMonthlyFinanceBatch.mockReset().mockResolvedValue({ saved: true, saved_settings: 0, saved_payments: 0, payment_total: 0 })
     mocks.copyPreviousMonthlyFinanceRates.mockReset().mockResolvedValue({ copied_student_rates: 0, copied_class_tuition_rates: 1, copied_student_discounts: 1, copied_collection_modes: 1, copied_staff_rates: 1 })
-    mocks.saveMonthlyClassTuitionRate.mockReset().mockResolvedValue({ saved: true })
-    mocks.saveMonthlyStudentTuitionDiscount.mockReset().mockResolvedValue({ saved: true })
-    mocks.saveMonthlyTuitionCollectionMode.mockReset().mockResolvedValue({ saved: true })
     mocks.confirmMonthlyPrepaidSchedule.mockReset().mockResolvedValue({ saved: true })
-    mocks.saveMonthlyStaffRate.mockReset().mockResolvedValue({ saved: true })
-    mocks.recordMonthlyFinancePayment.mockReset().mockResolvedValue({ saved: true })
     mocks.createMonthlyFinanceEntry.mockReset().mockResolvedValue({ saved: true })
+    vi.stubGlobal('confirm', vi.fn(() => true))
   })
-  afterEach(() => mounted.splice(0).forEach((wrapper) => wrapper.unmount()))
+  afterEach(() => {
+    mounted.splice(0).forEach((wrapper) => wrapper.unmount())
+    vi.unstubAllGlobals()
+  })
 
   it('loads class learning charts without loading the financial screen', async () => {
     const wrapper = mountPage()
@@ -174,6 +166,7 @@ describe('AdminMonthlySummaryPage child screens', () => {
     expect(learningSelect.text()).toContain('Theo lớp')
     expect(learningSelect.text()).toContain('Theo học sinh')
     expect(financeSelect.text()).toContain('Học phí')
+    expect(financeSelect.text()).toContain('Tổng quan kế toán')
     expect(financeSelect.text()).toContain('Lương')
     expect(financeSelect.text()).toContain('Thu chi khác')
 
@@ -243,34 +236,30 @@ describe('AdminMonthlySummaryPage child screens', () => {
     expect(wrapper.text()).toContain('QA-ENG')
   })
 
-  it('preserves tuition copying, class rate editing, and per-student discounts', async () => {
+  it('sends changed tuition settings and only explicitly entered payment amounts in one batch', async () => {
     setRoute(monthlySummaryPaths.tuition)
     const wrapper = mountPage()
     await flushPromises()
-
-    const copy = wrapper.findAll('button').find((button) => button.text().includes('Sao chép mức tháng trước'))
-    expect(copy).toBeDefined()
-    await copy!.trigger('click')
-    await flushPromises()
-    expect(mocks.copyPreviousMonthlyFinanceRates).toHaveBeenCalledWith('2026-11')
-    expect(wrapper.text()).toContain('Đã sao chép')
-
     await wrapper.get('.monthly-summary-tuition-class__summary').trigger('click')
     expect(wrapper.get('[aria-label="Phân loại thu học phí lớp QA Toán 5A"]').isDisabled()).toBe(true)
     await wrapper.get('[aria-label="Giá học phí mỗi buổi của lớp QA Toán 5A"]').setValue('280000')
-    const saveRate = wrapper.findAll('button').find((button) => button.text().trim() === 'Lưu giá lớp')
-    await saveRate!.trigger('click')
-    await flushPromises()
-    expect(mocks.saveMonthlyClassTuitionRate).toHaveBeenCalledWith({ month_key: '2026-11', class_id: 'qa-class-1', session_fee: 280000 })
-
     await wrapper.get('[aria-label="Phần trăm giảm giá của QA An"]').setValue('35')
-    const discountRow = wrapper.findAll('tbody tr').find((row) => row.text().includes('QA An'))
-    const saveDiscount = discountRow?.findAll('button').find((button) => button.text().trim() === 'Lưu')
-    await saveDiscount!.trigger('click')
+    const payment = wrapper.get('[aria-label="Số tiền thu của QA An lớp QA Toán 5A"]')
+    expect((payment.element as HTMLInputElement).value).toBe('')
+    await payment.setValue('100000')
+    const submit = wrapper.findAll('button').find((button) => button.text().startsWith('Gửi tất cả'))
+    mocks.applyMonthlyFinanceBatch.mockResolvedValueOnce({ saved: true, saved_settings: 2, saved_payments: 1, payment_total: 100000 })
+    await submit!.trigger('click')
     await flushPromises()
-    expect(mocks.saveMonthlyStudentTuitionDiscount).toHaveBeenCalledWith({
-      month_key: '2026-11', class_id: 'qa-class-1', student_id: 'qa-student-1', discount_percent: 35,
+    expect(mocks.applyMonthlyFinanceBatch).toHaveBeenCalledWith({
+      month_key: '2026-11', scope: 'TUITION',
+      class_tuition_rates: [{ class_id: 'qa-class-1', session_fee: 280000 }],
+      student_discounts: [{ class_id: 'qa-class-1', student_id: 'qa-student-1', discount_percent: 35 }],
+      collection_modes: [],
+      payments: [{ class_id: 'qa-class-1', student_id: 'qa-student-1', amount: 100000 }],
+      transaction_date: '2026-11-01', payment_method: 'CASH',
     })
+    expect(wrapper.text()).toContain('Đã gửi một lần: 2 thiết lập, 1 khoản thanh toán')
   })
 
   it('keeps prepaid tuition provisional until schedule confirmation and disables payment', async () => {
@@ -295,17 +284,17 @@ describe('AdminMonthlySummaryPage child screens', () => {
     expect(wrapper.text()).toContain('Tạm tính.')
     expect(wrapper.text()).toContain('Chốt lịch tháng tới')
     expect(wrapper.text()).toContain('Buổi được bù')
-    const tuitionRow = wrapper.findAll('tbody tr').find((row) => row.text().includes('QA An'))
-    expect(tuitionRow?.findAll('button').find((button) => button.text().trim() === 'Thu')?.isDisabled()).toBe(true)
+    const tuitionPayment = wrapper.get('[aria-label="Số tiền thu của QA An lớp QA Toán 5A"]')
+    expect(tuitionPayment.isDisabled()).toBe(true)
     expect(wrapper.text()).toContain('0 ₫')
 
     await wrapper.get('[aria-label="Phân loại thu học phí lớp QA Toán 5A"]').setValue('POSTPAID')
-    const saveMode = wrapper.findAll('button').find((button) => button.text().trim() === 'Lưu loại thu')
-    await saveMode!.trigger('click')
+    const submit = wrapper.findAll('button').find((button) => button.text().startsWith('Gửi tất cả'))
+    await submit!.trigger('click')
     await flushPromises()
-    expect(mocks.saveMonthlyTuitionCollectionMode).toHaveBeenCalledWith({
-      month_key: '2026-11', class_id: 'qa-class-1', collection_mode: 'POSTPAID',
-    })
+    expect(mocks.applyMonthlyFinanceBatch).toHaveBeenCalledWith(expect.objectContaining({
+      month_key: '2026-11', scope: 'TUITION', collection_modes: [{ class_id: 'qa-class-1', collection_mode: 'POSTPAID' }],
+    }))
 
     const confirm = wrapper.findAll('button').find((button) => button.text().trim() === 'Chốt lịch tháng tới')
     await confirm!.trigger('click')
@@ -313,7 +302,7 @@ describe('AdminMonthlySummaryPage child screens', () => {
     expect(mocks.confirmMonthlyPrepaidSchedule).toHaveBeenCalledWith({ month_key: '2026-11', class_id: 'qa-class-1' })
   })
 
-  it('shows salary rates and supports recording a partial payment', async () => {
+  it('sends salary rates and explicit partial payments in a single batch', async () => {
     setRoute(monthlySummaryPaths.staffPay)
     const wrapper = mountPage()
     await flushPromises()
@@ -322,18 +311,62 @@ describe('AdminMonthlySummaryPage child screens', () => {
     expect(wrapper.text()).toContain('Lương phải trả')
     expect(wrapper.text()).toContain('QA Giáo viên')
     await wrapper.get('[aria-label="Lương mỗi buổi của QA Giáo viên lớp QA Toán 5A"]').setValue('320000')
-    const saveRate = wrapper.findAll('button').find((button) => button.text().trim() === 'Lưu')
-    await saveRate!.trigger('click')
+    await wrapper.get('[aria-label="Số tiền trả cho QA Giáo viên lớp QA Toán 5A"]').setValue('100000')
+    const submit = wrapper.findAll('button').find((button) => button.text().startsWith('Gửi tất cả'))
+    await submit!.trigger('click')
     await flushPromises()
-    expect(mocks.saveMonthlyStaffRate).toHaveBeenCalledWith({ month_key: '2026-11', class_id: 'qa-class-1', staff_id: 'qa-teacher-1', session_fee: 320000 })
-
-    await wrapper.get('[aria-label="Số tiền trả cho QA Giáo viên"]').setValue('100000')
-    const pay = wrapper.findAll('button').find((button) => button.text().trim() === 'Trả')
-    await pay!.trigger('click')
-    await flushPromises()
-    expect(mocks.recordMonthlyFinancePayment).toHaveBeenCalledWith(expect.objectContaining({
-      target_type: 'STAFF', target_id: 'qa-rate-staff', amount: 100000,
+    expect(mocks.applyMonthlyFinanceBatch).toHaveBeenCalledWith(expect.objectContaining({
+      month_key: '2026-11', scope: 'STAFF',
+      staff_rates: [{ class_id: 'qa-class-1', staff_id: 'qa-teacher-1', session_fee: 320000 }],
+      payments: [{ class_id: 'qa-class-1', staff_id: 'qa-teacher-1', amount: 100000 }],
+      transaction_date: '2026-11-01', payment_method: 'CASH',
     }))
+  })
+
+  it('retains batch drafts after an atomic server rejection and shows the failed row', async () => {
+    setRoute(monthlySummaryPaths.tuition)
+    const wrapper = mountPage()
+    await flushPromises()
+    await wrapper.get('.monthly-summary-tuition-class__summary').trigger('click')
+    await wrapper.get('[aria-label="Giá học phí mỗi buổi của lớp QA Toán 5A"]').setValue('275000')
+    const failure = Object.assign(new Error('FINANCE_BATCH_ITEM_FAILED'), {
+      details: { item_type: 'class_tuition_rate', row_key: 'qa-class-1', reason_code: 'INVALID_INPUT' },
+    })
+    mocks.applyMonthlyFinanceBatch.mockRejectedValueOnce(failure)
+    await wrapper.findAll('button').find((button) => button.text().startsWith('Gửi tất cả'))!.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[aria-label="Giá học phí mỗi buổi của lớp QA Toán 5A"]').element).toHaveProperty('value', '275000')
+    expect(wrapper.text()).toContain('Không có thay đổi nào được lưu. Dòng QA-MATH · giá học phí')
+    expect(mocks.applyMonthlyFinanceBatch).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows transaction-month cash and service-period obligations without adding subsets twice', async () => {
+    const ledger = [
+      ...summary().financeEntries,
+      { id: 'qa-entry-2', direction: 'EXPENSE' as const, entry_type: 'STAFF_PAYMENT' as const, category: 'Lương', amount: 100000,
+        transaction_date: '2026-11-20', payment_method: 'BANK_TRANSFER' as const, description: 'QA- Lương', class_id: 'qa-class-1',
+        student_id: null, staff_id: 'qa-teacher-1', student_rate_id: null, class_tuition_rate_id: null, staff_rate_id: 'qa-rate-staff',
+        staff: { id: 'qa-teacher-1', staff_code: 'QA-T-001', full_name: 'QA Giáo viên' } },
+    ]
+    mocks.getMonthlyFinanceSummary.mockResolvedValue(summary('2026-11', {
+      financeEntries: ledger, incomeTotal: 250000, expenseTotal: 100000, financeBalance: 150000,
+      staffPays: [{ ...summary().staffPays[0]!, amountPaid: 30000, balance: 570000 }],
+      staffPaidTotal: 30000,
+    }))
+    setRoute(monthlySummaryPaths.accountingOverview)
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Tổng quan kế toán')
+    expect(wrapper.text()).toContain('Tổng thu thực tế')
+    expect(wrapper.text()).toContain('Thu học phí trong tháng giao dịch')
+    expect(wrapper.text()).toContain('Đã trả lương trong tháng giao dịch')
+    expect(wrapper.text()).toContain('Đã trả lũy kế cho kỳ lương')
+    expect(wrapper.text()).toContain('Chi tiết theo nhân sự')
+    expect(wrapper.text()).toContain('không cộng thêm lần nữa')
+    expect(wrapper.text()).toContain('QA- Lương')
+    expect(mocks.getMonthlyFinanceSummary).toHaveBeenCalledWith('2026-11')
   })
 
   it('keeps actual cash flow separate from tuition due and renders the manual entry form', async () => {

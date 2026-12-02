@@ -5,6 +5,7 @@ import { getMonthlyFinanceCopyPolicy } from "./copy-policy.ts";
 
 interface CodedError extends Error {
   code?: string;
+  details?: unknown;
 }
 
 interface RateRow {
@@ -31,6 +32,27 @@ interface EntryRow {
 
 function codedError(code: string): CodedError {
   return Object.assign(new Error(code), { code });
+}
+
+function errorCode(error: unknown): string {
+  return typeof error === "object" && error !== null && "code" in error && typeof error.code === "string"
+    ? error.code
+    : "INTERNAL_ERROR";
+}
+
+function batchItemError(error: unknown, itemType: string, rowKey: string): CodedError {
+  const result = codedError("FINANCE_BATCH_ITEM_FAILED");
+  result.details = { item_type: itemType, row_key: rowKey, reason_code: errorCode(error) };
+  return result;
+}
+
+function sqlOnTransaction(tx: TransactionSql): Sql {
+  const query = tx as unknown as (strings: TemplateStringsArray, ...values: unknown[]) => unknown;
+  const adapter = ((strings: TemplateStringsArray, ...values: unknown[]) => query(strings, ...values)) as unknown as Sql;
+  return Object.assign(adapter, {
+    begin: async <T>(operation: (nested: TransactionSql) => Promise<T>) => operation(tx),
+    json: tx.json.bind(tx),
+  });
 }
 
 function databaseUrl(): string {
@@ -180,6 +202,7 @@ export function createMonthlyFinanceStore(sql: Sql = postgres(databaseUrl(), {
   saveTuitionCollectionMode(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   confirmPrepaidSchedule(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   saveStaffRate(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
+  applyBatch(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   recordPayment(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   createEntry(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   updateEntry(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
@@ -420,6 +443,111 @@ export function createMonthlyFinanceStore(sql: Sql = postgres(databaseUrl(), {
         if (!row) throw codedError("FINANCE_RATE_SAVE_FAILED");
         await writeAudit(tx, actorUserId, "MONTHLY_STAFF_RATE_SAVE", "monthly_finance_staff_rates", String(row.id), before[0]?.row ?? null, row, "Admin saved monthly staff session rate.");
         return { saved: true };
+      });
+    },
+
+    async applyBatch(input, actorUserId) {
+      const { year, month } = monthParts(input.month_key!);
+      return await sql.begin(async (tx) => {
+        await authorize(tx, actorUserId);
+        const transactionStore = createMonthlyFinanceStore(sqlOnTransaction(tx));
+        const execute = async (itemType: string, rowKey: string, action: () => Promise<unknown>) => {
+          try {
+            await action();
+          } catch (error) {
+            throw batchItemError(error, itemType, rowKey);
+          }
+        };
+
+        let savedSettings = 0;
+        for (const row of input.student_rates ?? []) {
+          await execute("student_rate", `${row.class_id}:${row.student_id}`, () => transactionStore.saveStudentRate({
+            operation: "save_student_rate", month_key: input.month_key, ...row,
+          }, actorUserId));
+          savedSettings += 1;
+        }
+        for (const row of input.class_tuition_rates ?? []) {
+          await execute("class_tuition_rate", row.class_id, () => transactionStore.saveClassTuitionRate({
+            operation: "save_class_tuition_rate", month_key: input.month_key, ...row,
+          }, actorUserId));
+          savedSettings += 1;
+        }
+        for (const row of input.collection_modes ?? []) {
+          await execute("collection_mode", row.class_id, () => transactionStore.saveTuitionCollectionMode({
+            operation: "save_tuition_collection_mode", month_key: input.month_key, ...row,
+          }, actorUserId));
+          savedSettings += 1;
+        }
+        for (const row of input.student_discounts ?? []) {
+          await execute("student_discount", `${row.class_id}:${row.student_id}`, () => transactionStore.saveStudentTuitionDiscount({
+            operation: "save_student_tuition_discount", month_key: input.month_key, ...row,
+          }, actorUserId));
+          savedSettings += 1;
+        }
+        for (const row of input.staff_rates ?? []) {
+          await execute("staff_rate", `${row.class_id}:${row.staff_id}`, () => transactionStore.saveStaffRate({
+            operation: "save_staff_rate", month_key: input.month_key, ...row,
+          }, actorUserId));
+          savedSettings += 1;
+        }
+
+        let paymentTotal = 0;
+        for (const row of input.payments ?? []) {
+          const rowKey = input.scope === "STAFF"
+            ? `${row.class_id}:${row.staff_id}`
+            : `${row.class_id}:${row.student_id}`;
+          await execute(input.scope === "STAFF" ? "staff_payment" : "tuition_payment", rowKey, async () => {
+            let targetId: string | undefined;
+            let paymentInput: MonthlyFinanceInput;
+            if (input.scope === "STAFF") {
+              const rows = await tx<RateRow[]>`
+                select id from public.monthly_finance_staff_rates
+                where class_id = ${row.class_id}::uuid and staff_id = ${row.staff_id!}::uuid
+                  and year = ${year} and month = ${month} for update
+              `;
+              targetId = rows[0]?.id;
+              if (!targetId) throw codedError("STAFF_RATE_NOT_FOUND");
+              paymentInput = {
+                operation: "record_payment", target_type: "STAFF", target_id: targetId,
+                amount: row.amount, transaction_date: input.transaction_date, payment_method: input.payment_method,
+              };
+            } else if (input.month_key! < "2026-11") {
+              const rows = await tx<RateRow[]>`
+                select id from public.monthly_finance_student_rates
+                where class_id = ${row.class_id}::uuid and student_id = ${row.student_id!}::uuid
+                  and year = ${year} and month = ${month} for update
+              `;
+              targetId = rows[0]?.id;
+              if (!targetId) throw codedError("TUITION_RATE_NOT_FOUND");
+              paymentInput = {
+                operation: "record_payment", target_type: "TUITION", tuition_model: "MONTHLY",
+                target_id: targetId, amount: row.amount,
+                transaction_date: input.transaction_date, payment_method: input.payment_method,
+              };
+            } else {
+              const rows = await tx<RateRow[]>`
+                select id from public.monthly_finance_tuition_class_rates
+                where class_id = ${row.class_id}::uuid and year = ${year} and month = ${month} for update
+              `;
+              targetId = rows[0]?.id;
+              if (!targetId) throw codedError("TUITION_RATE_NOT_FOUND");
+              paymentInput = {
+                operation: "record_payment", target_type: "TUITION", tuition_model: "CLASS_SESSION",
+                target_id: targetId, student_id: row.student_id, amount: row.amount,
+                transaction_date: input.transaction_date, payment_method: input.payment_method,
+              };
+            }
+            await transactionStore.recordPayment(paymentInput, actorUserId);
+            paymentTotal += row.amount;
+          });
+        }
+
+        return {
+          saved: true,
+          saved_settings: savedSettings,
+          saved_payments: input.payments?.length ?? 0,
+          payment_total: paymentTotal,
+        };
       });
     },
 

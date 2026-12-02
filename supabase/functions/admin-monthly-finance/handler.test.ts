@@ -22,7 +22,7 @@ function dependencies(overrides: Partial<MonthlyFinanceDependencies> = {}) {
   const calls: { auth: number; operations: MonthlyFinanceInput[] } = { auth: 0, operations: [] };
   const store = Object.fromEntries([
     "copyPreviousMonth", "saveStudentRate", "saveClassTuitionRate", "saveStudentTuitionDiscount",
-    "saveTuitionCollectionMode", "confirmPrepaidSchedule", "saveStaffRate", "recordPayment", "createEntry", "updateEntry", "archiveEntry",
+    "saveTuitionCollectionMode", "confirmPrepaidSchedule", "saveStaffRate", "applyBatch", "recordPayment", "createEntry", "updateEntry", "archiveEntry",
   ].map((key) => [key, async (...args: unknown[]) => {
     const input = key === "copyPreviousMonth" ? { operation: key, month_key: args[0] } : args[0];
     calls.operations.push(input as MonthlyFinanceInput);
@@ -214,6 +214,52 @@ Deno.test("requires a student id for a class-session tuition payment", async () 
   }));
   assert(response.status === 400, "a class-session payment without a student must be rejected");
   assert(calls.operations.length === 0, "invalid payment targets must not reach the store");
+});
+
+Deno.test("normalizes and routes tuition settings and explicit payments as one batch", async () => {
+  const { calls, deps } = dependencies();
+  const handler = createMonthlyFinanceHandler(deps);
+  const response = await handler(request({
+    operation: "apply_batch", scope: "TUITION", month_key: "2026-11",
+    class_tuition_rates: [{ class_id: QA_CLASS, session_fee: 250000 }],
+    student_discounts: [{ class_id: QA_CLASS, student_id: QA_STUDENT, discount_percent: 10 }],
+    collection_modes: [{ class_id: QA_CLASS, collection_mode: "POSTPAID" }],
+    payments: [{ class_id: QA_CLASS, student_id: QA_STUDENT, amount: 100000 }],
+    transaction_date: "2026-11-30", payment_method: "BANK_TRANSFER",
+  }));
+  const body = await response.json();
+  assert(response.status === 200 && body.success, "a valid tuition batch should be accepted");
+  const input = calls.operations[0];
+  assert(input.operation === "apply_batch" && input.scope === "TUITION", "the handler should route exactly one batch operation");
+  assert(input.class_tuition_rates?.[0]?.session_fee === 250000 && input.student_discounts?.[0]?.discount_percent === 10,
+    "all changed settings should be normalized into the same batch");
+  assert(input.payments?.[0]?.amount === 100000 && input.transaction_date === "2026-11-30"
+    && input.payment_method === "BANK_TRANSFER", "only submitted payments should receive the shared transaction metadata");
+});
+
+Deno.test("rejects empty, duplicate, or incompatible batches before reaching the store", async () => {
+  const { calls, deps } = dependencies();
+  const handler = createMonthlyFinanceHandler(deps);
+  const empty = await handler(request({ operation: "apply_batch", scope: "TUITION", month_key: "2026-11" }));
+  const duplicate = await handler(request({
+    operation: "apply_batch", scope: "TUITION", month_key: "2026-11",
+    class_tuition_rates: [
+      { class_id: QA_CLASS, session_fee: 250000 },
+      { class_id: QA_CLASS, session_fee: 300000 },
+    ],
+  }));
+  const incompatible = await handler(request({
+    operation: "apply_batch", scope: "TUITION", month_key: "2026-11",
+    staff_rates: [{ class_id: QA_CLASS, staff_id: "f0640000-0000-0000-0000-000000000505", session_fee: 100000 }],
+  }));
+  const noSharedPaymentDate = await handler(request({
+    operation: "apply_batch", scope: "STAFF", month_key: "2026-11",
+    payments: [{ class_id: QA_CLASS, staff_id: "f0640000-0000-0000-0000-000000000505", amount: 100000 }],
+    payment_method: "CASH",
+  }));
+  assert([empty.status, duplicate.status, incompatible.status, noSharedPaymentDate.status].every((status) => status === 400),
+    "malformed, duplicate, incompatible, or incomplete payment batches should be rejected");
+  assert(calls.operations.length === 0, "invalid batches must not reach the store");
 });
 
 Deno.test("denies non-admin roles before accessing finance data", async () => {

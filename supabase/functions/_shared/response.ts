@@ -152,6 +152,7 @@ const knownCodes = [
   "TUITION_SCHEDULE_CONFIRM_FAILED",
   "FINANCE_RATE_SAVE_FAILED",
   "FINANCE_DISCOUNT_SAVE_FAILED",
+  "FINANCE_BATCH_ITEM_FAILED",
   "FINANCE_ENTRY_NOT_FOUND",
   "AUTO_FINANCE_ENTRY_IMMUTABLE",
 ];
@@ -221,6 +222,7 @@ const publicMessages: Record<string, string> = {
   TUITION_SCHEDULE_CONFIRM_FAILED: "Không thể chốt lịch thu trước.",
   FINANCE_RATE_SAVE_FAILED: "Không thể lưu mức học phí.",
   FINANCE_DISCOUNT_SAVE_FAILED: "Không thể lưu giảm giá học phí.",
+  FINANCE_BATCH_ITEM_FAILED: "Một dòng trong lần gửi hàng loạt không hợp lệ; toàn bộ thay đổi đã được hoàn tác.",
   FINANCE_ENTRY_NOT_FOUND: "Không tìm thấy khoản thu/chi hoặc khoản đã được ẩn.",
   AUTO_FINANCE_ENTRY_IMMUTABLE: "Khoản thanh toán học phí/lương không sửa trực tiếp được; hãy ghi khoản điều chỉnh riêng.",
 };
@@ -383,6 +385,7 @@ export function fromError(
         classified.code === "STAFF_NOT_ASSIGNED_TO_CLASS" ||
         classified.code === "NO_OUTSTANDING_BALANCE" ||
         classified.code === "PAYMENT_EXCEEDS_BALANCE" ||
+        classified.code === "FINANCE_BATCH_ITEM_FAILED" ||
         classified.code === "TUITION_COLLECTION_MODE_LOCKED" ||
         classified.code === "TUITION_MODE_NOT_PREPAID" ||
         classified.code === "PREPAID_SCHEDULE_NOT_CONFIRMED"

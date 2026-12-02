@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import AppIcon from '@/app/components/AppIcon.vue'
 import AppPageHeader from '@/app/components/AppPageHeader.vue'
 import AppState from '@/app/components/AppState.vue'
@@ -9,14 +9,10 @@ import {
   copyPreviousMonthlyFinanceRates,
   createMonthlyFinanceEntry,
   confirmMonthlyPrepaidSchedule,
-  recordMonthlyFinancePayment,
-  saveMonthlyClassTuitionRate,
-  saveMonthlyStaffRate,
-  saveMonthlyTuitionCollectionMode,
-  saveMonthlyStudentTuitionDiscount,
-  saveMonthlyStudentRate,
+  applyMonthlyFinanceBatch,
   updateMonthlyFinanceEntry,
   type MonthlyFinanceDirection,
+  type MonthlyFinanceBatchInput,
   type MonthlyFinancePaymentMethod,
 } from '@/services/commands'
 import { getMonthlyFinanceSummary, getMonthlyLearningSummary, getMonthlySummary } from '@/services/data-queries'
@@ -54,10 +50,11 @@ const router = useRouter()
 const learningScreens = monthlySummaryScreens.filter((item) => item.group === 'Học tập')
 const financeScreens = monthlySummaryScreens.filter((item) => item.group === 'Tài chính')
 
-type MonthlyScreen = 'learning-class' | 'learning-student' | 'finance-tuition' | 'finance-staff' | 'finance-cash'
+type MonthlyScreen = 'learning-class' | 'learning-student' | 'finance-overview' | 'finance-tuition' | 'finance-staff' | 'finance-cash'
 
 const screen = computed<MonthlyScreen>(() => {
   if (route.path === monthlySummaryPaths.students) return 'learning-student'
+  if (route.path === monthlySummaryPaths.accountingOverview) return 'finance-overview'
   if (route.path === monthlySummaryPaths.tuition) return 'finance-tuition'
   if (route.path === monthlySummaryPaths.staffPay) return 'finance-staff'
   if (route.path === monthlySummaryPaths.cashFlow) return 'finance-cash'
@@ -66,6 +63,7 @@ const screen = computed<MonthlyScreen>(() => {
 const screenHeading = computed(() => ({
   'learning-class': { title: 'Tình hình học tập theo lớp', description: 'Theo dõi buổi học, chuyên cần và điểm BTVN từng lớp.' },
   'learning-student': { title: 'Tình hình học tập theo học sinh', description: 'So sánh chuyên cần và điểm BTVN theo từng học sinh.' },
+  'finance-overview': { title: 'Tổng quan kế toán', description: 'Tổng hợp dòng tiền thực tế, công nợ theo kỳ dịch vụ và chi tiết giao dịch.' },
   'finance-tuition': { title: 'Học phí', description: 'Quản lý mức thu, thanh toán và công nợ học phí trong tháng.' },
   'finance-staff': { title: 'Lương', description: 'Theo dõi số buổi, mức trả và thanh toán theo nhân sự, lớp.' },
   'finance-cash': { title: 'Thu chi khác', description: 'Ghi nhận và xem các khoản thu chi thực tế trong tháng.' },
@@ -85,14 +83,19 @@ const actionMessage = ref('')
 const actionError = ref(false)
 const actionBusy = ref(false)
 const reportBusy = computed(() => actionBusy.value || exportBusy.value)
-const paymentDate = ref(getBusinessDateKey(new Date()))
+const paymentDate = ref(defaultDateForMonth(selectedMonth.value))
 const paymentMethod = ref<MonthlyFinancePaymentMethod>('CASH')
 const studentRateDrafts = reactive<Record<string, string>>({})
+const originalStudentRateDrafts = reactive<Record<string, string>>({})
 const classTuitionRateDrafts = reactive<Record<string, string | number>>({})
+const originalClassTuitionRateDrafts = reactive<Record<string, string>>({})
 const tuitionDiscountDrafts = reactive<Record<string, string | number>>({})
+const originalTuitionDiscountDrafts = reactive<Record<string, string>>({})
 const tuitionModeDrafts = reactive<Record<string, 'POSTPAID' | 'PREPAID'>>({})
+const originalTuitionModeDrafts = reactive<Record<string, 'POSTPAID' | 'PREPAID'>>({})
 const expandedTuitionClasses = ref<string[]>([])
 const staffRateDrafts = reactive<Record<string, string>>({})
+const originalStaffRateDrafts = reactive<Record<string, string>>({})
 const paymentDrafts = reactive<Record<string, string>>({})
 const entryForm = reactive({
   direction: 'INCOME' as MonthlyFinanceDirection,
@@ -108,6 +111,7 @@ const editingEntryId = ref('')
 const studentSearch = ref('')
 const studentClassFilter = ref('')
 let requestVersion = 0
+let confirmedTransition: { path: string; month: string } | null = null
 
 function defaultDateForMonth(monthKey: string) {
   const today = getBusinessDateKey(new Date())
@@ -159,6 +163,129 @@ const studentCharts = computed(() => {
   })
 })
 
+const financeEntries = computed(() => summary.value?.financeEntries ?? [])
+const tuitionReceiptsThisMonth = computed(() => financeEntries.value
+  .filter((entry) => entry.direction === 'INCOME' && entry.entry_type === 'TUITION_PAYMENT')
+  .reduce((total, entry) => total + Number(entry.amount), 0))
+const teacherPaymentsThisMonth = computed(() => financeEntries.value
+  .filter((entry) => entry.direction === 'EXPENSE' && entry.entry_type === 'STAFF_PAYMENT')
+  .reduce((total, entry) => total + Number(entry.amount), 0))
+const provisionalTuitionTotal = computed(() => (summary.value?.tuitionClasses ?? [])
+  .filter((row) => row.collectionMode === 'PREPAID' && !row.scheduleConfirmed)
+  .reduce((total, row) => total + row.provisionalAmount, 0))
+
+type BatchIssue = { key: string; label: string; message: string }
+const preparedBatch = computed(() => {
+  const result: MonthlyFinanceBatchInput = {
+    month_key: selectedMonth.value,
+    scope: screen.value === 'finance-staff' ? 'STAFF' : 'TUITION',
+  }
+  const issues: BatchIssue[] = []
+  const invalid = (key: string, label: string, message: string) => issues.push({ key, label, message })
+  let settingsCount = 0
+
+  if (screen.value === 'finance-tuition' && summary.value) {
+    if (!usesClassSessionTuition.value) {
+      result.student_rates = []
+      for (const row of summary.value.studentFees) {
+        const key = studentKey(row)
+        const draft = studentRateDrafts[key] ?? ''
+        if (String(draft) === originalStudentRateDrafts[key]) continue
+        const amount = moneyDraft(draft)
+        if (amount === null) invalid(key, `${row.studentName} · ${row.classCode || row.className}`, 'Nhập học phí tháng bằng số nguyên VND không âm.')
+        else result.student_rates.push({ class_id: row.classId, student_id: row.studentId, monthly_fee: amount })
+      }
+      settingsCount += result.student_rates.length
+    } else {
+      result.class_tuition_rates = []
+      for (const row of summary.value.tuitionClasses) {
+        const draft = classTuitionRateDrafts[row.id] ?? ''
+        if (String(draft) === originalClassTuitionRateDrafts[row.id]) continue
+        const amount = moneyDraft(draft)
+        if (amount === null) invalid(row.id, `${row.code || row.name} · giá học phí`, 'Nhập giá mỗi buổi bằng số nguyên VND không âm.')
+        else result.class_tuition_rates.push({ class_id: row.id, session_fee: amount })
+      }
+      result.student_discounts = []
+      for (const row of summary.value.studentFees) {
+        const key = studentKey(row)
+        const draft = tuitionDiscountDrafts[key] ?? ''
+        if (String(draft) === originalTuitionDiscountDrafts[key]) continue
+        const discount = draft === '' ? NaN : Number(draft)
+        if (!Number.isSafeInteger(discount) || discount < 0 || discount > 100) {
+          invalid(key, `${row.studentName} · ${row.classCode || row.className}`, 'Mức giảm phải là số nguyên từ 0 đến 100%.')
+        } else result.student_discounts.push({ class_id: row.classId, student_id: row.studentId, discount_percent: discount })
+      }
+      result.collection_modes = []
+      for (const row of summary.value.tuitionClasses) {
+        const mode = tuitionModeDrafts[row.id] ?? row.collectionMode
+        if (mode === originalTuitionModeDrafts[row.id]) continue
+        if (row.amountPaid > 0) {
+          invalid(row.id, `${row.code || row.name} · loại thu`, 'Không thể đổi loại thu sau khi lớp đã có giao dịch học phí.')
+        } else result.collection_modes.push({ class_id: row.id, collection_mode: mode })
+      }
+      settingsCount += result.class_tuition_rates.length + result.student_discounts.length + result.collection_modes.length
+    }
+
+    result.payments = []
+    for (const row of summary.value.studentFees) {
+      const key = studentPaymentKey(row)
+      const draft = paymentDrafts[key] ?? ''
+      if (!hasEnteredDraft(draft)) continue
+      const amount = moneyDraft(draft)
+      const rateChanged = usesClassSessionTuition.value
+        ? String(classTuitionRateDrafts[row.classId] ?? '') !== originalClassTuitionRateDrafts[row.classId]
+          || String(tuitionDiscountDrafts[studentKey(row)] ?? '') !== originalTuitionDiscountDrafts[studentKey(row)]
+          || (tuitionModeDrafts[row.classId] ?? row.collectionMode) !== originalTuitionModeDrafts[row.classId]
+        : String(studentRateDrafts[studentKey(row)] ?? '') !== originalStudentRateDrafts[studentKey(row)]
+      if (amount === null || amount < 1) invalid(key, `${row.studentName} · ${row.classCode || row.className}`, 'Số tiền thu phải là số nguyên VND lớn hơn 0.')
+      else if (!row.rateId && !rateChanged) invalid(key, `${row.studentName} · ${row.classCode || row.className}`, 'Chưa có mức học phí cho dòng này.')
+      else if (!rateChanged && (row.balance === null || amount > row.balance)) invalid(key, `${row.studentName} · ${row.classCode || row.className}`, 'Số tiền thu vượt số còn lại hiện tại.')
+      else result.payments.push({ class_id: row.classId, student_id: row.studentId, amount })
+    }
+  }
+
+  if (screen.value === 'finance-staff' && summary.value) {
+    result.staff_rates = []
+    for (const row of summary.value.staffPays) {
+      const key = staffKey(row)
+      const draft = staffRateDrafts[key] ?? ''
+      if (String(draft) === originalStaffRateDrafts[key]) continue
+      const amount = moneyDraft(draft)
+      if (amount === null) invalid(key, `${row.staffName} · ${row.classCode || row.className}`, 'Nhập lương mỗi buổi bằng số nguyên VND không âm.')
+      else result.staff_rates.push({ class_id: row.classId, staff_id: row.staffId, session_fee: amount })
+    }
+    settingsCount += result.staff_rates.length
+    result.payments = []
+    for (const row of summary.value.staffPays) {
+      const key = staffPaymentKey(row)
+      const draft = paymentDrafts[key] ?? ''
+      if (!hasEnteredDraft(draft)) continue
+      const amount = moneyDraft(draft)
+      const rateChanged = String(staffRateDrafts[staffKey(row)] ?? '') !== originalStaffRateDrafts[staffKey(row)]
+      if (amount === null || amount < 1) invalid(key, `${row.staffName} · ${row.classCode || row.className}`, 'Số tiền trả phải là số nguyên VND lớn hơn 0.')
+      else if (!row.rateId && !rateChanged) invalid(key, `${row.staffName} · ${row.classCode || row.className}`, 'Chưa có mức lương cho dòng này.')
+      else if (!rateChanged && (row.balance === null || amount > row.balance)) invalid(key, `${row.staffName} · ${row.classCode || row.className}`, 'Số tiền trả vượt số còn lại hiện tại.')
+      else result.payments.push({ class_id: row.classId, staff_id: row.staffId, amount })
+    }
+  }
+
+  const paymentCount = result.payments?.length ?? 0
+  if (paymentCount) {
+    result.transaction_date = paymentDate.value
+    result.payment_method = paymentMethod.value
+  }
+  return {
+    input: result,
+    issues,
+    settingsCount,
+    paymentCount,
+    paymentTotal: result.payments?.reduce((total, row) => total + row.amount, 0) ?? 0,
+    operationCount: settingsCount + paymentCount,
+  }
+})
+const hasPendingBatchDrafts = computed(() => preparedBatch.value.operationCount > 0 || preparedBatch.value.issues.length > 0)
+const canSubmitBatch = computed(() => preparedBatch.value.operationCount > 0 && preparedBatch.value.issues.length === 0 && !actionBusy.value)
+
 function formatRate(value: number | null) {
   return value === null ? '—' : `${percentageFormat.format(value * 100)}%`
 }
@@ -175,6 +302,10 @@ function moneyDraft(value: string | number | undefined): number | null {
   return Number.isSafeInteger(number) && number >= 0 ? number : null
 }
 
+function hasEnteredDraft(value: string | number | undefined) {
+  return value !== undefined && value !== '' && !(typeof value === 'string' && value.trim() === '')
+}
+
 function rateWidth(value: number | null) {
   if (value === null) return '0%'
   return `${Math.min(100, Math.max(0, value * 100))}%`
@@ -182,23 +313,41 @@ function rateWidth(value: number | null) {
 
 function studentKey(row: MonthlySummaryStudentFee) { return `${row.classId}:${row.studentId}` }
 function staffKey(row: MonthlySummaryStaffPay) { return `${row.classId}:${row.staffId}` }
-function studentPaymentKey(row: MonthlySummaryStudentFee) { return `${row.billingModel}:${row.rateId ?? 'unrated'}:${row.studentId}` }
+function studentPaymentKey(row: MonthlySummaryStudentFee) { return `${row.billingModel}:${row.classId}:${row.studentId}` }
 function staffPaymentKey(row: MonthlySummaryStaffPay) { return row.rateId ?? `staff:${staffKey(row)}` }
 
+function clearRecord(record: Record<string, unknown>) {
+  for (const key of Object.keys(record)) delete record[key]
+}
+
 function syncDrafts(result: MonthlySummary) {
+  for (const record of [studentRateDrafts, originalStudentRateDrafts, classTuitionRateDrafts, originalClassTuitionRateDrafts,
+    tuitionDiscountDrafts, originalTuitionDiscountDrafts, tuitionModeDrafts, originalTuitionModeDrafts,
+    staffRateDrafts, originalStaffRateDrafts, paymentDrafts]) clearRecord(record)
   for (const row of result.studentFees) {
-    studentRateDrafts[studentKey(row)] = row.monthlyFee === null ? '' : String(row.monthlyFee)
-    tuitionDiscountDrafts[studentKey(row)] = String(row.discountPercent)
-    paymentDrafts[studentPaymentKey(row)] = String(row.balance ?? '')
+    const key = studentKey(row)
+    studentRateDrafts[key] = row.monthlyFee === null ? '' : String(row.monthlyFee)
+    originalStudentRateDrafts[key] = studentRateDrafts[key]
+    tuitionDiscountDrafts[key] = String(row.discountPercent)
+    originalTuitionDiscountDrafts[key] = String(row.discountPercent)
+    paymentDrafts[studentPaymentKey(row)] = ''
   }
-  for (const rate of result.classTuitionRates) classTuitionRateDrafts[rate.classId] = String(rate.sessionFee)
+  for (const rate of result.classTuitionRates) {
+    classTuitionRateDrafts[rate.classId] = String(rate.sessionFee)
+    originalClassTuitionRateDrafts[rate.classId] = String(rate.sessionFee)
+  }
   for (const classRow of result.tuitionClasses) {
-    classTuitionRateDrafts[classRow.id] ??= ''
+    const sessionFee = classRow.sessionFee === null ? '' : String(classRow.sessionFee)
+    classTuitionRateDrafts[classRow.id] ??= sessionFee
+    originalClassTuitionRateDrafts[classRow.id] ??= sessionFee
     tuitionModeDrafts[classRow.id] = classRow.collectionMode
+    originalTuitionModeDrafts[classRow.id] = classRow.collectionMode
   }
   for (const row of result.staffPays) {
-    staffRateDrafts[staffKey(row)] = row.sessionFee === null ? '' : String(row.sessionFee)
-    paymentDrafts[staffPaymentKey(row)] = String(row.balance ?? '')
+    const key = staffKey(row)
+    staffRateDrafts[key] = row.sessionFee === null ? '' : String(row.sessionFee)
+    originalStaffRateDrafts[key] = staffRateDrafts[key]
+    paymentDrafts[staffPaymentKey(row)] = ''
   }
 }
 
@@ -235,7 +384,30 @@ async function load(monthKey = selectedMonth.value) {
 }
 
 function changeMonth(amount: number) {
-  selectedMonth.value = shiftCalendarMonth(`${selectedMonth.value}-01`, amount).slice(0, 7)
+  requestMonthChange(shiftCalendarMonth(`${selectedMonth.value}-01`, amount).slice(0, 7))
+}
+
+function confirmPendingDrafts(action: string) {
+  if (!hasPendingBatchDrafts.value) return true
+  const count = preparedBatch.value.operationCount || preparedBatch.value.issues.length
+  return window.confirm(`Có ${count} thay đổi chưa gửi. Bỏ bản nháp để ${action}?`)
+}
+
+function requestMonthChange(monthKey: string) {
+  if (!monthKey || monthKey === selectedMonth.value || !/^\d{4}-(0[1-9]|1[0-2])$/.test(monthKey)) return
+  if (!confirmPendingDrafts('chuyển tháng')) return
+  confirmedTransition = { path: route.path, month: monthKey }
+  selectedMonth.value = monthKey
+}
+
+const monthInput = computed({
+  get: () => selectedMonth.value,
+  set: (monthKey: string) => requestMonthChange(monthKey),
+})
+
+async function refreshSummary() {
+  if (!confirmPendingDrafts('làm mới dữ liệu')) return
+  await load()
 }
 
 function screenDestination(path: string) {
@@ -267,6 +439,7 @@ async function exportMonthlySummary() {
 }
 
 async function runAction(action: () => Promise<unknown>, successMessage: string | ((result: any) => string)) {
+  if (!confirmPendingDrafts('tiếp tục thao tác này')) return
   actionBusy.value = true
   actionMessage.value = ''
   actionError.value = false
@@ -285,6 +458,65 @@ async function runAction(action: () => Promise<unknown>, successMessage: string 
   }
 }
 
+function rowLabelForBatchError(details: Record<string, unknown>) {
+  const itemType = String(details.item_type ?? '')
+  const key = String(details.row_key ?? '')
+  if (itemType === 'class_tuition_rate' || itemType === 'collection_mode') {
+    const row = summary.value?.tuitionClasses.find((item) => item.id === key)
+    return row ? `${row.code || row.name} · ${itemType === 'collection_mode' ? 'loại thu' : 'giá học phí'}` : key
+  }
+  if (itemType === 'staff_rate' || itemType === 'staff_payment') {
+    const row = (summary.value?.staffPays ?? []).find((item) => `${item.classId}:${item.staffId}` === key)
+    return row ? `${row.staffName} · ${row.classCode || row.className}` : key
+  }
+  if (itemType === 'student_rate' || itemType === 'student_discount' || itemType === 'tuition_payment') {
+    const row = (summary.value?.studentFees ?? []).find((item) => `${item.classId}:${item.studentId}` === key)
+    return row ? `${row.studentName} · ${row.classCode || row.className}` : key
+  }
+  return key
+}
+
+const batchReasonMessages: Record<string, string> = {
+  PAYMENT_EXCEEDS_BALANCE: 'số tiền vượt công nợ sau khi áp dụng mức mới',
+  NO_OUTSTANDING_BALANCE: 'dòng này không còn công nợ',
+  TUITION_RATE_NOT_FOUND: 'chưa có mức học phí hợp lệ',
+  STAFF_RATE_NOT_FOUND: 'chưa có mức lương hợp lệ',
+  TUITION_COLLECTION_MODE_LOCKED: 'không thể đổi loại thu sau khi đã phát sinh giao dịch',
+  PREPAID_SCHEDULE_NOT_CONFIRMED: 'cần chốt lịch thu trước riêng trước khi ghi thu',
+  STUDENT_NOT_IN_CLASS_MONTH: 'học sinh không có membership hiệu lực trong kỳ',
+  STAFF_NOT_ASSIGNED_TO_CLASS: 'nhân sự không được phân công trong tháng',
+}
+
+async function submitBatch() {
+  if (!canSubmitBatch.value) return
+  actionBusy.value = true
+  actionMessage.value = ''
+  actionError.value = false
+  try {
+    const result = await applyMonthlyFinanceBatch(preparedBatch.value.input)
+    const loaded = await load()
+    actionMessage.value = loaded
+      ? `Đã gửi một lần: ${result.saved_settings} thiết lập, ${result.saved_payments} khoản thanh toán${result.saved_payments ? ` (${formatMoney(result.payment_total)})` : ''}.`
+      : 'Đã lưu toàn bộ thay đổi nhưng chưa tải lại được số liệu.'
+    actionError.value = !loaded
+  } catch (error) {
+    const details = error && typeof error === 'object' && 'details' in error
+      ? (error as { details?: unknown }).details
+      : undefined
+    if (details && typeof details === 'object') {
+      const detail = details as Record<string, unknown>
+      const label = rowLabelForBatchError(detail)
+      const reason = batchReasonMessages[String(detail.reason_code ?? '')] ?? 'dữ liệu đã thay đổi hoặc không hợp lệ'
+      actionMessage.value = `Không có thay đổi nào được lưu. Dòng ${label}: ${reason}. Sửa bản nháp rồi gửi lại.`
+    } else {
+      actionMessage.value = normalizeAppError(error, 'Không gửi được dữ liệu. Không có thay đổi nào được lưu.').message
+    }
+    actionError.value = true
+  } finally {
+    actionBusy.value = false
+  }
+}
+
 async function copyRates() {
   await runAction(
     () => copyPreviousMonthlyFinanceRates(selectedMonth.value),
@@ -294,93 +526,8 @@ async function copyRates() {
   )
 }
 
-async function saveStudentFee(row: MonthlySummaryStudentFee) {
-  const amount = moneyDraft(studentRateDrafts[studentKey(row)] ?? '')
-  if (amount === null) {
-    actionMessage.value = 'Nhập học phí tháng bằng số nguyên VND không âm.'
-    actionError.value = true
-    return
-  }
-  await runAction(() => saveMonthlyStudentRate({ month_key: selectedMonth.value, class_id: row.classId, student_id: row.studentId, monthly_fee: amount }), 'Đã lưu học phí tháng.')
-}
-
-async function saveClassTuitionFee(classId: string) {
-  const amount = moneyDraft(classTuitionRateDrafts[classId] ?? '')
-  if (amount === null) {
-    actionMessage.value = 'Nhập giá mỗi buổi bằng số nguyên VND không âm.'
-    actionError.value = true
-    return
-  }
-  await runAction(() => saveMonthlyClassTuitionRate({ month_key: selectedMonth.value, class_id: classId, session_fee: amount }), 'Đã lưu giá học phí mỗi buổi cho lớp.')
-}
-
-async function saveStudentDiscount(row: MonthlySummaryStudentFee) {
-  const value = tuitionDiscountDrafts[studentKey(row)]
-  const discount = typeof value === 'number' ? value : value === undefined || value.trim() === '' ? NaN : Number(value)
-  if (!Number.isSafeInteger(discount) || discount < 0 || discount > 100) {
-    actionMessage.value = 'Chọn học sinh và nhập mức giảm là số nguyên từ 0 đến 100%.'
-    actionError.value = true
-    return
-  }
-  await runAction(() => saveMonthlyStudentTuitionDiscount({
-    month_key: selectedMonth.value,
-    class_id: row.classId,
-    student_id: row.studentId,
-    discount_percent: discount,
-  }), `Đã lưu giảm giá ${discount}% cho ${row.studentName}.`)
-}
-
-async function saveTuitionMode(classId: string) {
-  const collectionMode = tuitionModeDrafts[classId] ?? 'POSTPAID'
-  await runAction(() => saveMonthlyTuitionCollectionMode({
-    month_key: selectedMonth.value,
-    class_id: classId,
-    collection_mode: collectionMode,
-  }), collectionMode === 'PREPAID' ? 'Đã chuyển lớp sang thu trước.' : 'Đã chuyển lớp sang thu sau.')
-}
-
 async function confirmPrepaidSchedule(classId: string) {
   await runAction(() => confirmMonthlyPrepaidSchedule({ month_key: selectedMonth.value, class_id: classId }), 'Đã chốt lịch thu trước cho lớp.')
-}
-
-async function saveStaffFee(row: MonthlySummaryStaffPay) {
-  const amount = moneyDraft(staffRateDrafts[staffKey(row)] ?? '')
-  if (amount === null) {
-    actionMessage.value = 'Nhập lương mỗi buổi bằng số nguyên VND không âm.'
-    actionError.value = true
-    return
-  }
-  await runAction(() => saveMonthlyStaffRate({ month_key: selectedMonth.value, class_id: row.classId, staff_id: row.staffId, session_fee: amount }), 'Đã lưu mức lương mỗi buổi.')
-}
-
-async function recordPayment(type: 'TUITION' | 'STAFF', row: MonthlySummaryStudentFee | MonthlySummaryStaffPay) {
-  const key = type === 'TUITION'
-    ? studentPaymentKey(row as MonthlySummaryStudentFee)
-    : staffPaymentKey(row as MonthlySummaryStaffPay)
-  const amount = moneyDraft(paymentDrafts[key] ?? '')
-  const rateId = row.rateId
-  const balance = row.balance
-  if (!rateId || amount === null || amount < 1 || balance === null || amount > balance) {
-    actionMessage.value = 'Số thanh toán phải lớn hơn 0 và không vượt số còn lại.'
-    actionError.value = true
-    return
-  }
-  const target = type === 'TUITION'
-    ? (row as MonthlySummaryStudentFee).billingModel === 'CLASS_SESSION'
-      ? {
-          target_type: 'TUITION' as const,
-          tuition_model: 'CLASS_SESSION' as const,
-          target_id: rateId,
-          student_id: (row as MonthlySummaryStudentFee).studentId,
-        }
-      : { target_type: 'TUITION' as const, tuition_model: 'MONTHLY' as const, target_id: rateId }
-    : { target_type: 'STAFF' as const, target_id: rateId }
-  await runAction(() => recordMonthlyFinancePayment({
-    ...target,
-    amount,
-    transaction_date: paymentDate.value,
-    payment_method: paymentMethod.value,
-  }), type === 'TUITION' ? 'Đã ghi nhận khoản thu học phí.' : 'Đã ghi nhận khoản trả lương.')
 }
 
 function resetEntryForm() {
@@ -458,6 +605,18 @@ watch(() => route.query.month, (value) => {
   const month = monthFromRoute(value)
   if (month && month !== selectedMonth.value) selectedMonth.value = month
 })
+watch(() => route.path, () => { void load() })
+onBeforeRouteUpdate((to, from) => {
+  const nextMonth = monthFromRoute(to.query.month) ?? selectedMonth.value
+  if (confirmedTransition?.path === to.path && confirmedTransition.month === nextMonth) {
+    confirmedTransition = null
+    return true
+  }
+  if (!hasPendingBatchDrafts.value) return true
+  if (to.path === from.path && nextMonth === selectedMonth.value) return true
+  const action = to.path !== from.path ? 'mở báo cáo khác' : 'chuyển tháng'
+  return confirmPendingDrafts(action)
+})
 onMounted(() => { void load() })
 onBeforeUnmount(() => { requestVersion += 1 })
 </script>
@@ -476,11 +635,11 @@ onBeforeUnmount(() => { requestVersion += 1 })
             <AppIcon name="chevron" :size="16" class="monthly-summary-controls__previous" />
           </button>
           <label class="visually-hidden" for="monthly-summary-month">Tháng</label>
-          <input id="monthly-summary-month" v-model="selectedMonth" class="form-control monthly-summary-controls__input" type="month" :disabled="loading || reportBusy" />
+          <input id="monthly-summary-month" v-model="monthInput" class="form-control monthly-summary-controls__input" type="month" :disabled="loading || reportBusy" />
           <button class="btn btn-outline-primary" type="button" aria-label="Tháng sau" :disabled="loading || reportBusy" @click="changeMonth(1)">
             <AppIcon name="chevron" :size="16" class="monthly-summary-controls__next" />
           </button>
-          <button class="btn btn-outline-primary monthly-summary-controls__refresh" type="button" aria-label="Làm mới tổng kết" :disabled="loading || reportBusy" @click="load()">
+          <button class="btn btn-outline-primary monthly-summary-controls__refresh" type="button" aria-label="Làm mới tổng kết" :disabled="loading || reportBusy" @click="refreshSummary">
             <AppIcon name="refresh" :size="16" /><span class="monthly-summary-controls__refresh-label">Làm mới</span>
           </button>
           <button class="btn btn-primary monthly-summary-controls__export" type="button" aria-label="Xuất báo cáo Excel" :aria-busy="exportBusy" :disabled="loading || reportBusy" @click="exportMonthlySummary">
@@ -508,7 +667,7 @@ onBeforeUnmount(() => { requestVersion += 1 })
     </nav>
 
     <AppState v-if="loading" kind="loading" title="Đang tải tổng kết" :message="`Đang tổng hợp dữ liệu ${selectedMonthLabel}.`" />
-    <AppState v-else-if="errorMessage" kind="error" title="Chưa tải được tổng kết" :message="errorMessage" @retry="load()" />
+    <AppState v-else-if="errorMessage" kind="error" title="Chưa tải được tổng kết" :message="errorMessage" @retry="refreshSummary" />
     <template v-else-if="summary">
       <p v-if="actionMessage" class="monthly-summary-feedback" :class="{ 'monthly-summary-feedback--error': actionError }" role="status">{{ actionMessage }}</p>
       <div v-if="screen.startsWith('learning-') && !hasSessions" class="monthly-summary-empty-note" role="status">
@@ -626,28 +785,120 @@ onBeforeUnmount(() => { requestVersion += 1 })
         <p class="monthly-summary-footnote">Tỷ lệ chuyên cần tính Có mặt + Đi muộn trên Có mặt + Đi muộn + Vắng; Có phép hiển thị riêng. Điểm BTVN chỉ tính các điểm đã nhập, trên thang 10.</p>
       </section>
 
+      <template v-if="screen === 'finance-overview'">
+        <section class="monthly-summary-panel" aria-labelledby="monthly-summary-accounting-title">
+          <div class="monthly-summary-section-heading">
+            <div><p class="monthly-summary-eyebrow">Dòng tiền theo ngày giao dịch</p><h2 id="monthly-summary-accounting-title">Tài chính thực tế · {{ selectedMonthLabel }}</h2></div>
+          </div>
+          <div class="monthly-summary-cash-grid monthly-summary-cash-grid--five">
+            <article><span>Tổng thu thực tế</span><strong>{{ formatMoney(summary.incomeTotal) }}</strong></article>
+            <article><span>Tổng chi thực tế</span><strong>{{ formatMoney(summary.expenseTotal) }}</strong></article>
+            <article><span>Thu trừ chi</span><strong :class="{ 'monthly-summary-negative': summary.financeBalance < 0 }">{{ formatMoney(summary.financeBalance) }}</strong></article>
+            <article><span>Trong đó · thu học phí</span><strong>{{ formatMoney(tuitionReceiptsThisMonth) }}</strong><small>Đã nằm trong tổng thu</small></article>
+            <article><span>Trong đó · trả lương giáo viên</span><strong>{{ formatMoney(teacherPaymentsThisMonth) }}</strong><small>Đã nằm trong tổng chi</small></article>
+          </div>
+          <p class="monthly-summary-footnote">Các khoản trên lấy theo ngày giao dịch trong {{ selectedMonthLabel }}. Thu học phí và trả lương là phần cấu thành của tổng thu/chi, không cộng thêm lần nữa.</p>
+        </section>
+
+        <section class="monthly-summary-panel" aria-labelledby="monthly-summary-obligations-title">
+          <div class="monthly-summary-section-heading">
+            <div><p class="monthly-summary-eyebrow">Kỳ dịch vụ {{ selectedMonthLabel }}</p><h2 id="monthly-summary-obligations-title">Học phí và tiền công theo kỳ</h2></div>
+          </div>
+          <div class="monthly-summary-cash-grid monthly-summary-cash-grid--five">
+            <article><span>Học phí phải thu</span><strong>{{ formatMoney(summary.tuitionDueTotal) }}</strong><small>Kỳ dịch vụ của tháng chọn</small></article>
+            <article><span>Đã thu lũy kế cho kỳ</span><strong>{{ formatMoney(summary.tuitionPaidTotal) }}</strong><small>Các giao dịch gắn với kỳ dịch vụ</small></article>
+            <article><span>Học phí còn lại</span><strong>{{ formatMoney(tuitionBalanceTotal) }}</strong></article>
+            <article><span>Lương phải trả</span><strong>{{ formatMoney(summary.staffDueTotal) }}</strong><small>Theo buổi hoàn tất trong kỳ</small></article>
+            <article><span>Đã trả lũy kế cho kỳ lương</span><strong>{{ formatMoney(summary.staffPaidTotal) }}</strong><small>Các giao dịch gắn với kỳ lương</small></article>
+          </div>
+          <div class="monthly-summary-cash-grid monthly-summary-cash-grid--three monthly-summary-accounting-secondary">
+            <article><span>Lương còn lại theo kỳ</span><strong>{{ formatMoney(staffBalanceTotal) }}</strong></article>
+            <article><span>Đã trả lương trong tháng giao dịch</span><strong>{{ formatMoney(teacherPaymentsThisMonth) }}</strong><small>Là phần của tổng chi thực tế phía trên</small></article>
+            <article><span>Thu học phí trong tháng giao dịch</span><strong>{{ formatMoney(tuitionReceiptsThisMonth) }}</strong><small>Là phần của tổng thu thực tế phía trên</small></article>
+          </div>
+          <p v-if="provisionalTuitionTotal" class="monthly-summary-missing-note">{{ formatMoney(provisionalTuitionTotal) }} học phí thu trước đang tạm tính do lịch tháng kế tiếp chưa được chốt; khoản này chưa nằm trong học phí phải thu.</p>
+          <p class="monthly-summary-footnote">“Đã thu/đã trả lũy kế cho kỳ” gắn với kỳ dịch vụ/lương của tháng chọn và có thể bao gồm giao dịch ở tháng khác. Số thu/chi thực tế trong tháng được tính riêng theo ngày giao dịch.</p>
+        </section>
+
+        <section class="monthly-summary-panel" aria-labelledby="monthly-summary-accounting-tuition-title">
+          <div class="monthly-summary-section-heading"><div><p class="monthly-summary-eyebrow">Chi tiết theo lớp</p><h2 id="monthly-summary-accounting-tuition-title">Học phí theo kỳ dịch vụ</h2></div></div>
+          <div class="monthly-summary-table-wrap">
+            <table class="monthly-summary-table">
+              <thead><tr><th>Kỳ dịch vụ</th><th>Lớp</th><th>Loại thu</th><th>Buổi</th><th>Phải thu</th><th>Đã thu lũy kế</th><th>Còn lại</th></tr></thead>
+              <tbody>
+                <tr v-for="row in summary.tuitionClasses" :key="`accounting-tuition:${row.id}`">
+                  <td data-label="Kỳ dịch vụ">{{ formatBusinessMonth(`${row.serviceMonthKey}-01`) }}</td>
+                  <td data-label="Lớp">{{ row.code || row.name }}</td>
+                  <td data-label="Loại thu">{{ row.collectionMode === 'PREPAID' ? 'Thu trước' : 'Thu sau' }}<small v-if="row.collectionMode === 'PREPAID' && !row.scheduleConfirmed">Lịch chưa chốt · tạm tính {{ formatMoney(row.provisionalAmount) }}</small></td>
+                  <td data-label="Buổi">{{ row.sessionCount }}</td><td data-label="Phải thu">{{ formatMoney(row.amountDue) }}</td><td data-label="Đã thu lũy kế">{{ formatMoney(row.amountPaid) }}</td><td data-label="Còn lại">{{ formatMoney(row.balance) }}</td>
+                </tr>
+                <tr v-if="!summary.tuitionClasses.length"><td colspan="7" class="monthly-summary-table-empty">Không có nghĩa vụ học phí theo lớp trong kỳ dịch vụ này.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="monthly-summary-panel" aria-labelledby="monthly-summary-accounting-staff-title">
+          <div class="monthly-summary-section-heading"><div><p class="monthly-summary-eyebrow">Chi tiết theo nhân sự</p><h2 id="monthly-summary-accounting-staff-title">Tiền công theo kỳ lương</h2></div></div>
+          <div class="monthly-summary-table-wrap">
+            <table class="monthly-summary-table">
+              <thead><tr><th>Lớp</th><th>Giáo viên</th><th>Buổi hoàn tất</th><th>Lương/buổi</th><th>Phải trả theo kỳ</th><th>Đã trả lũy kế</th><th>Còn lại</th></tr></thead>
+              <tbody>
+                <tr v-for="row in summary.staffPays" :key="`accounting-staff:${staffKey(row)}`">
+                  <td data-label="Lớp">{{ row.classCode || row.className }}</td><td data-label="Giáo viên">{{ row.staffName }}</td><td data-label="Buổi hoàn tất">{{ row.sessionCount }}</td><td data-label="Lương/buổi">{{ formatMoney(row.sessionFee) }}</td><td data-label="Phải trả theo kỳ">{{ formatMoney(row.amountDue) }}</td><td data-label="Đã trả lũy kế">{{ formatMoney(row.amountPaid) }}</td><td data-label="Còn lại">{{ formatMoney(row.balance) }}</td>
+                </tr>
+                <tr v-if="!summary.staffPays.length"><td colspan="7" class="monthly-summary-table-empty">Không có giáo viên được phân công trong kỳ lương này.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="monthly-summary-panel" aria-labelledby="monthly-summary-accounting-ledger-title">
+          <div class="monthly-summary-section-heading"><div><p class="monthly-summary-eyebrow">Sổ giao dịch</p><h2 id="monthly-summary-accounting-ledger-title">Thu chi trong {{ selectedMonthLabel }}</h2></div><span class="monthly-summary-section-note">{{ summary.financeEntries.length }} giao dịch</span></div>
+          <div class="monthly-summary-table-wrap">
+            <table class="monthly-summary-table">
+              <thead><tr><th>Ngày</th><th>Loại</th><th>Danh mục</th><th>Liên quan</th><th>Nội dung</th><th>Số tiền</th><th>Hình thức</th></tr></thead>
+              <tbody>
+                <tr v-for="entry in summary.financeEntries" :key="`accounting-ledger:${entry.id}`">
+                  <td data-label="Ngày">{{ formatBusinessDate(entry.transaction_date) }}</td><td data-label="Loại"><span class="monthly-summary-direction" :class="`monthly-summary-direction--${entry.direction.toLowerCase()}`">{{ entry.direction === 'INCOME' ? 'Thu' : 'Chi' }}</span></td><td data-label="Danh mục">{{ entry.category }}<small>{{ entry.entry_type === 'TUITION_PAYMENT' ? 'Thu học phí' : entry.entry_type === 'STAFF_PAYMENT' ? 'Trả lương' : 'Thu chi thủ công' }}</small></td><td data-label="Liên quan">{{ entry.classes?.name || entry.staff?.full_name || entry.students?.full_name || '—' }}</td><td data-label="Nội dung">{{ entry.description || '—' }}</td><td data-label="Số tiền">{{ formatMoney(Number(entry.amount)) }}</td><td data-label="Hình thức">{{ paymentMethods.find((method) => method.value === entry.payment_method)?.label || '—' }}</td>
+                </tr>
+                <tr v-if="!summary.financeEntries.length"><td colspan="7" class="monthly-summary-table-empty">Tháng này chưa có giao dịch tài chính.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </template>
+
       <section v-if="screen === 'finance-staff'" class="monthly-summary-panel" aria-labelledby="monthly-summary-staff-title">
         <div class="monthly-summary-section-heading"><div><p class="monthly-summary-eyebrow">Nhân sự</p><h2 id="monthly-summary-staff-title">Số buổi và lương theo lớp</h2></div></div>
         <div class="monthly-summary-cash-grid monthly-summary-cash-grid--three">
           <article><span>Lương phải trả</span><strong>{{ formatMoney(summary.staffDueTotal) }}</strong></article>
-          <article><span>Đã trả</span><strong>{{ formatMoney(summary.staffPaidTotal) }}</strong></article>
+          <article><span>Đã trả lũy kế cho kỳ lương</span><strong>{{ formatMoney(summary.staffPaidTotal) }}</strong></article>
           <article><span>Còn lại</span><strong>{{ formatMoney(staffBalanceTotal) }}</strong></article>
         </div>
+        <p class="monthly-summary-footnote monthly-summary-footnote--top">Đã trả lũy kế gắn với kỳ lương tháng {{ selectedMonthLabel }} và có thể gồm giao dịch ở tháng khác. Tháng này đã chi {{ formatMoney(teacherPaymentsThisMonth) }} cho giáo viên; khoản đó đã nằm trong tổng chi thực tế.</p>
         <div class="monthly-summary-payment-settings">
           <label>Ngày ghi trả<input v-model="paymentDate" type="date" /></label>
           <label>Hình thức thanh toán<select v-model="paymentMethod"><option v-for="method in paymentMethods" :key="method.value" :value="method.value">{{ method.label }}</option></select></label>
         </div>
         <p v-if="missingStaffRateCount" class="monthly-summary-missing-note">{{ missingStaffRateCount }} mức lương/buổi chưa nhập. Có thể sao chép mức tháng trước ở màn Học phí hoặc nhập trực tiếp trong bảng.</p>
+        <div class="monthly-summary-batch-submit">
+          <div><strong>{{ preparedBatch.operationCount }} thay đổi chờ gửi</strong><small>{{ preparedBatch.paymentCount }} khoản trả · {{ formatMoney(preparedBatch.paymentTotal) }}</small></div>
+          <button class="btn btn-primary" type="button" :disabled="!canSubmitBatch" :aria-busy="actionBusy" @click="submitBatch">{{ actionBusy ? 'Đang gửi…' : `Gửi tất cả (${preparedBatch.operationCount})` }}</button>
+        </div>
+        <ul v-if="preparedBatch.issues.length" class="monthly-summary-batch-errors" role="alert">
+          <li v-for="issue in preparedBatch.issues" :key="`${issue.key}:${issue.message}`"><strong>{{ issue.label }}:</strong> {{ issue.message }}</li>
+        </ul>
         <div class="monthly-summary-table-wrap">
           <table class="monthly-summary-table">
-            <thead><tr><th>Lớp</th><th>Nhân sự</th><th>Buổi hoàn tất</th><th>Lương/buổi</th><th>Phải trả</th><th>Đã trả</th><th>Còn lại</th><th></th></tr></thead>
+            <thead><tr><th>Lớp</th><th>Nhân sự</th><th>Buổi hoàn tất</th><th>Lương/buổi</th><th>Phải trả</th><th>Đã trả lũy kế</th><th>Còn lại</th><th>Nhập số tiền trả</th></tr></thead>
             <tbody>
               <tr v-for="row in summary.staffPays" :key="staffKey(row)">
                 <td data-label="Lớp">{{ row.classCode || row.className }}</td><td data-label="Nhân sự">{{ row.staffName }}</td><td data-label="Buổi hoàn tất">{{ row.sessionCount }}</td>
-                <td data-label="Lương/buổi"><div class="monthly-summary-rate-editor"><input v-model="staffRateDrafts[staffKey(row)]" type="number" min="0" step="1000" :aria-label="`Lương mỗi buổi của ${row.staffName} lớp ${row.className}`" /><button class="btn btn-sm btn-outline-primary" type="button" :disabled="reportBusy" @click="saveStaffFee(row)">Lưu</button></div></td>
+                <td data-label="Lương/buổi"><div class="monthly-summary-rate-editor"><input v-model="staffRateDrafts[staffKey(row)]" type="number" min="0" step="1000" :aria-label="`Lương mỗi buổi của ${row.staffName} lớp ${row.className}`" /></div></td>
                 <td data-label="Phải trả">{{ formatMoney(row.amountDue) }}</td><td data-label="Đã trả">{{ formatMoney(row.amountPaid) }}</td>
                 <td data-label="Còn lại">{{ formatMoney(row.balance) }}</td>
-                <td data-label="Thanh toán"><div class="monthly-summary-payment-editor"><input v-model="paymentDrafts[staffPaymentKey(row)]" type="number" min="1" step="1000" :aria-label="`Số tiền trả cho ${row.staffName}`" /><button class="btn btn-sm btn-primary" type="button" :disabled="reportBusy || !row.rateId || !row.balance" @click="recordPayment('STAFF', row)">Trả</button></div></td>
+                <td data-label="Nhập số tiền trả"><div class="monthly-summary-payment-editor"><input v-model="paymentDrafts[staffPaymentKey(row)]" type="number" min="1" step="1000" :aria-label="`Số tiền trả cho ${row.staffName} lớp ${row.className}`" /></div></td>
               </tr>
               <tr v-if="!summary.staffPays.length"><td colspan="8" class="monthly-summary-table-empty">Không có nhân sự được phân công trong tháng.</td></tr>
             </tbody>
@@ -664,14 +915,22 @@ onBeforeUnmount(() => { requestVersion += 1 })
         <p v-else class="monthly-summary-footnote monthly-summary-footnote--top">Nhập mức tháng theo từng học sinh. Chỉ tính buổi không bị hủy có học sinh trong roster khi membership còn hiệu lực; điểm danh không ảnh hưởng số buổi phân bổ.</p>
         <div class="monthly-summary-cash-grid monthly-summary-cash-grid--three">
           <article><span>Học phí phải thu</span><strong>{{ formatMoney(summary.tuitionDueTotal) }}</strong></article>
-          <article><span>Đã thu</span><strong>{{ formatMoney(summary.tuitionPaidTotal) }}</strong></article>
+          <article><span>Đã thu lũy kế cho kỳ dịch vụ</span><strong>{{ formatMoney(summary.tuitionPaidTotal) }}</strong></article>
           <article><span>Còn lại</span><strong>{{ formatMoney(tuitionBalanceTotal) }}</strong></article>
         </div>
+        <p class="monthly-summary-footnote monthly-summary-footnote--top">Đã thu lũy kế gắn với kỳ dịch vụ {{ selectedMonthLabel }} và có thể gồm giao dịch ở tháng khác. Tháng này đã thu {{ formatMoney(tuitionReceiptsThisMonth) }} học phí theo ngày giao dịch.</p>
         <div class="monthly-summary-payment-settings">
           <label>Ngày ghi thu<input v-model="paymentDate" type="date" /></label>
           <label>Hình thức thanh toán<select v-model="paymentMethod"><option v-for="method in paymentMethods" :key="method.value" :value="method.value">{{ method.label }}</option></select></label>
         </div>
         <p v-if="missingTuitionRateCount" class="monthly-summary-missing-note">{{ missingTuitionRateCount }} mức học phí chưa nhập. Sao chép mức tháng trước hoặc nhập trực tiếp trong bảng.</p>
+        <div class="monthly-summary-batch-submit">
+          <div><strong>{{ preparedBatch.operationCount }} thay đổi chờ gửi</strong><small>{{ preparedBatch.paymentCount }} khoản thu · {{ formatMoney(preparedBatch.paymentTotal) }}</small></div>
+          <button class="btn btn-primary" type="button" :disabled="!canSubmitBatch" :aria-busy="actionBusy" @click="submitBatch">{{ actionBusy ? 'Đang gửi…' : `Gửi tất cả (${preparedBatch.operationCount})` }}</button>
+        </div>
+        <ul v-if="preparedBatch.issues.length" class="monthly-summary-batch-errors" role="alert">
+          <li v-for="issue in preparedBatch.issues" :key="`${issue.key}:${issue.message}`"><strong>{{ issue.label }}:</strong> {{ issue.message }}</li>
+        </ul>
         <div class="monthly-summary-tuition-classes">
           <article v-for="classRow in summary.tuitionClasses" :key="`fees:${classRow.id}`" class="monthly-summary-tuition-class">
             <button
@@ -694,7 +953,6 @@ onBeforeUnmount(() => { requestVersion += 1 })
                       <option value="POSTPAID">Thu sau · {{ selectedMonthLabel }}</option>
                       <option value="PREPAID">Thu trước · {{ formatBusinessMonth(shiftCalendarMonth(`${selectedMonth}-01`, 1)) }}</option>
                     </select>
-                    <button class="btn btn-sm btn-outline-primary" type="button" :disabled="reportBusy || classRow.amountPaid > 0 || tuitionModeDrafts[classRow.id] === classRow.collectionMode" @click="saveTuitionMode(classRow.id)">Lưu loại thu</button>
                   </div>
                   <small>{{ classRow.collectionMode === 'PREPAID' ? `Tính theo lịch đã lập ${formatBusinessMonth(`${classRow.serviceMonthKey}-01`)}` : `Tính buổi đã hoàn tất ${selectedMonthLabel}` }}</small>
                 </div>
@@ -702,7 +960,6 @@ onBeforeUnmount(() => { requestVersion += 1 })
                   <label :for="`class-tuition-rate-${classRow.id}`">Giá học phí mỗi buổi (VND)</label>
                   <div class="monthly-summary-rate-editor">
                     <input :id="`class-tuition-rate-${classRow.id}`" v-model="classTuitionRateDrafts[classRow.id]" type="number" min="0" step="1000" :aria-label="`Giá học phí mỗi buổi của lớp ${classRow.name}`" />
-                    <button class="btn btn-sm btn-outline-primary" type="button" :disabled="reportBusy" @click="saveClassTuitionFee(classRow.id)">Lưu giá lớp</button>
                   </div>
                 </div>
                 <div v-if="classRow.collectionMode === 'PREPAID'" class="monthly-summary-prepaid-status" :class="{ 'monthly-summary-prepaid-status--provisional': !classRow.scheduleConfirmed }">
@@ -716,20 +973,20 @@ onBeforeUnmount(() => { requestVersion += 1 })
               <div class="monthly-summary-table-wrap">
                 <table class="monthly-summary-table">
                   <thead>
-                    <tr v-if="usesClassSessionTuition"><th>Học sinh</th><th>Giảm giá</th><th>Buổi tính phí</th><th>Buổi được bù</th><th>Phải thu</th><th>Đã thu</th><th>Còn lại</th><th></th></tr>
-                    <tr v-else><th>Học sinh</th><th>Mức học phí/tháng</th><th>Buổi tính phí</th><th>Phải thu</th><th>Đã thu</th><th>Còn lại</th><th></th></tr>
+                    <tr v-if="usesClassSessionTuition"><th>Học sinh</th><th>Giảm giá</th><th>Buổi tính phí</th><th>Buổi được bù</th><th>Phải thu</th><th>Đã thu</th><th>Còn lại</th><th>Nhập số tiền thu</th></tr>
+                    <tr v-else><th>Học sinh</th><th>Mức học phí/tháng</th><th>Buổi tính phí</th><th>Phải thu</th><th>Đã thu</th><th>Còn lại</th><th>Nhập số tiền thu</th></tr>
                   </thead>
                   <tbody>
                     <tr v-for="row in entriesForClass(classRow.id)" :key="studentKey(row)">
                       <td data-label="Học sinh">{{ row.studentName }}</td>
-                      <td v-if="usesClassSessionTuition" data-label="Giảm giá"><div class="monthly-summary-rate-editor"><input v-model="tuitionDiscountDrafts[studentKey(row)]" type="number" min="0" max="100" step="1" :aria-label="`Phần trăm giảm giá của ${row.studentName}`" /><span>%</span><button class="btn btn-sm btn-outline-primary" type="button" :disabled="reportBusy" @click="saveStudentDiscount(row)">Lưu</button></div></td>
-                      <td v-else data-label="Mức học phí/tháng"><div class="monthly-summary-rate-editor"><input v-model="studentRateDrafts[studentKey(row)]" type="number" min="0" step="1000" :aria-label="`Học phí tháng của ${row.studentName} lớp ${row.className}`" /><button class="btn btn-sm btn-outline-primary" type="button" :disabled="reportBusy" @click="saveStudentFee(row)">Lưu</button></div></td>
+                      <td v-if="usesClassSessionTuition" data-label="Giảm giá"><div class="monthly-summary-rate-editor"><input v-model="tuitionDiscountDrafts[studentKey(row)]" type="number" min="0" max="100" step="1" :aria-label="`Phần trăm giảm giá của ${row.studentName}`" /><span>%</span></div></td>
+                      <td v-else data-label="Mức học phí/tháng"><div class="monthly-summary-rate-editor"><input v-model="studentRateDrafts[studentKey(row)]" type="number" min="0" step="1000" :aria-label="`Học phí tháng của ${row.studentName} lớp ${row.className}`" /></div></td>
                       <td data-label="Buổi tính phí">{{ usesClassSessionTuition ? row.billableSessionCount : row.eligibleSessionCount }}/{{ row.totalSessionCount }}</td>
                       <td v-if="usesClassSessionTuition" data-label="Buổi được bù">{{ row.collectionMode === 'PREPAID' ? row.makeupSessionCount : '—' }}</td>
                       <td data-label="Phải thu"><span v-if="row.isProvisional" class="monthly-summary-provisional-label">Tạm tính · </span>{{ formatMoney(row.amountDue) }}</td>
                       <td data-label="Đã thu">{{ formatMoney(row.amountPaid) }}</td>
                       <td data-label="Còn lại">{{ row.isProvisional ? '—' : formatMoney(row.balance) }}</td>
-                      <td data-label="Thanh toán"><div class="monthly-summary-payment-editor"><input v-model="paymentDrafts[studentPaymentKey(row)]" type="number" min="1" step="1000" :aria-label="`Số tiền thu của ${row.studentName}`" /><button class="btn btn-sm btn-primary" type="button" :disabled="reportBusy || row.isProvisional || !row.rateId || !row.balance" @click="recordPayment('TUITION', row)">Thu</button></div></td>
+                      <td data-label="Nhập số tiền thu"><div class="monthly-summary-payment-editor"><input v-model="paymentDrafts[studentPaymentKey(row)]" type="number" min="1" step="1000" :disabled="row.isProvisional" :aria-label="`Số tiền thu của ${row.studentName} lớp ${row.className}`" /></div></td>
                     </tr>
                     <tr v-if="!entriesForClass(classRow.id).length"><td :colspan="usesClassSessionTuition ? 8 : 7" class="monthly-summary-table-empty">Không có học sinh đang hoạt động với buổi đủ điều kiện trong kỳ dịch vụ.</td></tr>
                   </tbody>
@@ -885,8 +1142,16 @@ onBeforeUnmount(() => { requestVersion += 1 })
 .monthly-summary-provisional-label { color: #916418; font-size: 10px; font-weight: 700; }
 .monthly-summary-cash-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 9px; }
 .monthly-summary-cash-grid--three { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 14px; }
+.monthly-summary-cash-grid--five { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .monthly-summary-cash-grid article { display: grid; gap: 5px; border: 1px solid #e7eeeb; border-radius: 11px; padding: 11px; }
 .monthly-summary-cash-grid strong { font-size: 14px; }.monthly-summary-cash-grid small { color: var(--color-text-secondary); font-size: 10px; }
+.monthly-summary-accounting-secondary { margin-top: 12px; }
+.monthly-summary-batch-submit { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin: 14px 0; border: 1px solid #cfe2dc; border-radius: 12px; padding: 12px 14px; background: #f3faf7; }
+.monthly-summary-batch-submit > div { display: grid; gap: 4px; }
+.monthly-summary-batch-submit strong { font-size: 13px; }
+.monthly-summary-batch-submit small { color: var(--color-text-secondary); font-size: 11px; }
+.monthly-summary-batch-submit .btn { min-height: 40px; white-space: nowrap; }
+.monthly-summary-batch-errors { display: grid; gap: 5px; margin: -4px 0 14px; border-left: 3px solid #c95050; padding: 9px 12px 9px 28px; color: #8b3636; background: #fff5f4; font-size: 11px; }
 .monthly-summary-negative { color: #be4040; }
 .monthly-summary-payment-settings { display: flex; flex-wrap: wrap; gap: 12px; margin: 16px 0; }
 .monthly-summary-payment-settings label, .monthly-summary-entry-form label { display: grid; gap: 5px; color: var(--color-text-secondary); font-size: 11px; }
@@ -903,14 +1168,14 @@ onBeforeUnmount(() => { requestVersion += 1 })
 .monthly-summary-feedback--error { color: #8b3636; background: #fff0ef; }
 .monthly-summary-empty-note { display: flex; align-items: flex-start; gap: 10px; border: 1px solid #d8e8e3; border-radius: 13px; padding: 13px 15px; color: #315f54; background: #f1f8f5; font-size: 13px; }
 .monthly-summary-empty-note :deep(.app-icon) { flex: 0 0 auto; }
-@media (max-width: 1100px) { .monthly-summary-cash-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 1100px) { .monthly-summary-cash-grid, .monthly-summary-cash-grid--five { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 900px) { .monthly-summary-status-grid, .monthly-summary-attendance-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }.monthly-summary-activity-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }.monthly-summary-class-grid { grid-template-columns: 1fr; }.monthly-summary-entry-form__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 767.98px) {
   .monthly-summary-page { gap: 13px; }.monthly-summary-controls { width: 100%; }.monthly-summary-controls__input { min-width: 0; flex: 1; }.monthly-summary-controls__refresh { padding-inline: 10px; }.monthly-summary-controls__export { flex: 1; }
   .monthly-summary-session-card, .monthly-summary-panel { border-radius: 15px; padding: 16px; }.monthly-summary-status-grid { gap: 8px; }.monthly-summary-status { grid-template-columns: auto 1fr auto; gap: 6px; padding: 11px 9px; }.monthly-summary-status__label { font-size: 11px; }
   .monthly-summary-section-heading { align-items: flex-start; }.monthly-summary-section-heading > .btn { white-space: nowrap; font-size: 11px; }.monthly-summary-class-tuition-controls { grid-template-columns: 1fr; }.monthly-summary-tuition-class__summary { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 12px; }.monthly-summary-tuition-class__amount { grid-column: 1; grid-row: 2; }.monthly-summary-tuition-class__chevron { grid-column: 2; grid-row: 1 / span 2; }.monthly-summary-prepaid-status { align-items: flex-start; flex-direction: column; }
   .monthly-summary-navigation { grid-template-columns: 1fr; gap: 10px; }.monthly-summary-navigation__group { max-width: none; }
-  .monthly-summary-student-filters { grid-template-columns: 1fr; }.monthly-summary-cash-grid, .monthly-summary-cash-grid--three { grid-template-columns: repeat(2, minmax(0, 1fr)); }.monthly-summary-entry-form__grid { grid-template-columns: 1fr 1fr; }.monthly-summary-entry-form__description { grid-column: span 2; }
+  .monthly-summary-student-filters { grid-template-columns: 1fr; }.monthly-summary-cash-grid, .monthly-summary-cash-grid--three, .monthly-summary-cash-grid--five { grid-template-columns: repeat(2, minmax(0, 1fr)); }.monthly-summary-entry-form__grid { grid-template-columns: 1fr 1fr; }.monthly-summary-entry-form__description { grid-column: span 2; }
 }
 @media (max-width: 430px) { .monthly-summary-controls__refresh-label { display: none; } }
 </style>

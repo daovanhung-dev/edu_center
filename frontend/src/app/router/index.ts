@@ -41,6 +41,7 @@ const router = createRouter({
     ...[
       monthlySummaryPaths.classes,
       monthlySummaryPaths.students,
+      monthlySummaryPaths.accountingOverview,
       monthlySummaryPaths.tuition,
       monthlySummaryPaths.staffPay,
       monthlySummaryPaths.cashFlow,

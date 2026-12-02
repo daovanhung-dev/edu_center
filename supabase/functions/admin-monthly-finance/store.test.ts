@@ -5,6 +5,7 @@ import type { MonthlyFinanceInput } from "./types.ts";
 const QA_ADMIN = "f0720000-0000-0000-0000-000000000001";
 const QA_CLASS = "f0720000-0000-0000-0000-000000000401";
 const QA_STUDENT = "f0720000-0000-0000-0000-000000000201";
+const QA_STAFF = "f0720000-0000-0000-0000-000000000202";
 const QA_RATE = "f0720000-0000-0000-0000-000000000601";
 
 type FakeOptions = {
@@ -17,6 +18,7 @@ type FakeOptions = {
 
 function fakeSql(options: FakeOptions = {}) {
   const queries: Array<{ sql: string; values: unknown[] }> = [];
+  const transactions = { begun: 0, committed: 0, rolledBack: 0 };
   const mode = options.mode ?? "POSTPAID";
   const confirmedAt = options.confirmedAt ?? null;
   const tag = async (strings: TemplateStringsArray, ...values: unknown[]) => {
@@ -24,6 +26,13 @@ function fakeSql(options: FakeOptions = {}) {
     queries.push({ sql, values });
     if (sql.includes("set_config('request.jwt.claim.sub'")) return [];
     if (sql.includes("from public.profiles")) return [{ allowed: true }];
+    if (sql.includes("select exists (") && sql.includes("from public.session_staff ss")) return [{ allowed: true }];
+    if (sql.includes("select to_jsonb(rate) as row from public.monthly_finance_staff_rates")) return [];
+    if (sql.includes("select id from public.monthly_finance_staff_rates") && sql.includes("where class_id =")) return [{ id: QA_RATE }];
+    if (sql.includes("select id, class_id, staff_id, session_fee from public.monthly_finance_staff_rates")) {
+      return [{ id: QA_RATE, class_id: QA_CLASS, staff_id: QA_STAFF, session_fee: 100, year: 2026, month: 11 }];
+    }
+    if (sql.includes("with earned as (")) return [{ amount_due: options.amountDue ?? 200, amount_paid: options.amountPaid ?? 0 }];
     if (sql.includes("select id from public.monthly_finance_tuition_class_rates")) return [];
     if (sql.includes("select id, class_id, year, month, session_fee from public.monthly_finance_tuition_class_rates")) {
       return [{ id: QA_RATE, class_id: QA_CLASS, year: 2026, month: 11, session_fee: 101 }];
@@ -36,6 +45,9 @@ function fakeSql(options: FakeOptions = {}) {
     if (sql.includes("with service_sessions as")) return [{ amount_due: options.amountDue ?? 51, amount_paid: options.amountPaid ?? 0 }];
     if (sql.includes("select exists ( select 1 from public.monthly_finance_entries entry")) return [{ exists: options.paymentExists ?? false }];
     if (sql.includes("insert into public.monthly_finance_entries(")) return [{ id: "f0720000-0000-0000-0000-000000000801" }];
+    if (sql.includes("returning to_jsonb(monthly_finance_staff_rates) as row")) {
+      return [{ row: { id: QA_RATE, class_id: QA_CLASS, staff_id: QA_STAFF, session_fee: 100 } }];
+    }
     if (sql.includes("select to_jsonb(setting) as row from public.monthly_finance_tuition_class_settings")) {
       return [{ row: { id: "f0720000-0000-0000-0000-000000000901", collection_mode: mode, schedule_confirmed_at: confirmedAt } }];
     }
@@ -55,10 +67,20 @@ function fakeSql(options: FakeOptions = {}) {
     throw new Error(`Unexpected fake SQL: ${sql}`);
   };
   const sql = Object.assign(tag, {
-    begin: async <T>(operation: (tx: typeof tag) => Promise<T>) => operation(tag),
+    begin: async <T>(operation: (tx: typeof tag) => Promise<T>) => {
+      transactions.begun += 1;
+      try {
+        const result = await operation(tag);
+        transactions.committed += 1;
+        return result;
+      } catch (error) {
+        transactions.rolledBack += 1;
+        throw error;
+      }
+    },
     json: (value: unknown) => value,
   }) as unknown as Sql;
-  return { store: createMonthlyFinanceStore(sql), queries };
+  return { store: createMonthlyFinanceStore(sql), queries, transactions };
 }
 
 function paymentInput(amount = 51): MonthlyFinanceInput {
@@ -147,4 +169,43 @@ Deno.test("copies collection mode without copying the source schedule confirmati
   assert(settingsInsert?.sql.includes("collection_mode"), "copy preserves the previous collection mode");
   assert(!settingsInsert?.sql.includes("schedule_confirmed_at"), "copy must not preserve schedule confirmation");
   assert(!settingsInsert?.sql.includes("schedule_confirmed_by"), "copy must not preserve the confirmer");
+});
+
+Deno.test("saves staff rates and payments in one outer transaction", async () => {
+  const { store, transactions } = fakeSql();
+  const result = await store.applyBatch({
+    operation: "apply_batch", scope: "STAFF", month_key: "2026-11",
+    staff_rates: [{ class_id: QA_CLASS, staff_id: QA_STAFF, session_fee: 100 }],
+    payments: [{ class_id: QA_CLASS, staff_id: QA_STAFF, amount: 150 }],
+    transaction_date: "2026-11-30", payment_method: "BANK_TRANSFER",
+  }, QA_ADMIN);
+
+  assert(result.saved === true && result.saved_settings === 1 && result.saved_payments === 1, "batch counts should report both saved rows");
+  assert(result.payment_total === 150, "payment total should include only explicit payments");
+  assert(transactions.begun === 1 && transactions.committed === 1 && transactions.rolledBack === 0,
+    "settings and payment must share one committed transaction");
+});
+
+Deno.test("rolls all batch settings back when a payment fails server-side validation", async () => {
+  const { store, transactions } = fakeSql({ amountDue: 50 });
+  let code = "";
+  let details: Record<string, unknown> | undefined;
+  try {
+    await store.applyBatch({
+      operation: "apply_batch", scope: "STAFF", month_key: "2026-11",
+      staff_rates: [{ class_id: QA_CLASS, staff_id: QA_STAFF, session_fee: 100 }],
+      payments: [{ class_id: QA_CLASS, staff_id: QA_STAFF, amount: 150 }],
+      transaction_date: "2026-11-30", payment_method: "BANK_TRANSFER",
+    }, QA_ADMIN);
+  } catch (error) {
+    code = (error as { code?: string }).code ?? "";
+    details = (error as { details?: Record<string, unknown> }).details;
+  }
+
+  assert(code === "FINANCE_BATCH_ITEM_FAILED", "the failed batch should surface its row-level conflict code");
+  assert(details?.item_type === "staff_payment" && details.row_key === `${QA_CLASS}:${QA_STAFF}`,
+    "the conflict should identify the failed staff row");
+  assert(details.reason_code === "PAYMENT_EXCEEDS_BALANCE", "the wrapped reason should preserve server balance validation");
+  assert(transactions.begun === 1 && transactions.committed === 0 && transactions.rolledBack === 1,
+    "a failed payment must roll back all preceding rate writes in the outer transaction");
 });

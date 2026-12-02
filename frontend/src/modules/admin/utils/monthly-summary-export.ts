@@ -82,17 +82,24 @@ function createOverview(summary: MonthlySummary): { rows: ExportCell[][]; format
   addMetric('Điểm BTVN trung bình', homeworkScoreCount ? homeworkScoreTotal / homeworkScoreCount : null, 'điểm', SCORE_FORMAT)
   addMetric('Lượt có điểm BTVN', homeworkScoreCount, 'lượt')
 
-  rows.push([], ['TÀI CHÍNH', 'Giá trị', 'Đơn vị'])
+  rows.push([], ['DÒNG TIỀN THEO NGÀY GIAO DỊCH', 'Giá trị', 'Đơn vị'])
   const addCurrency = (label: string, value: ExportCell) => addMetric(label, value, 'VND', CURRENCY_FORMAT)
   addCurrency('Học phí phải thu', summary.tuitionDueTotal)
-  addCurrency('Học phí đã thu', summary.tuitionPaidTotal)
+  addCurrency('Học phí đã thu lũy kế cho kỳ dịch vụ', summary.tuitionPaidTotal)
+  addCurrency('Thu học phí trong tháng giao dịch', summary.financeEntries
+    .filter((entry) => entry.direction === 'INCOME' && entry.entry_type === 'TUITION_PAYMENT')
+    .reduce((total, entry) => total + Number(entry.amount), 0))
   addCurrency('Học phí tạm tính', summary.tuitionClasses.reduce((total, row) => total + row.provisionalAmount, 0))
   addCurrency('Lương phải trả', summary.staffDueTotal)
-  addCurrency('Lương đã trả', summary.staffPaidTotal)
-  addCurrency('Lương còn lại', summary.staffPays.reduce((total, row) => total + (row.balance ?? 0), 0))
+  addCurrency('Lương đã trả lũy kế cho kỳ lương', summary.staffPaidTotal)
+  addCurrency('Trả lương trong tháng giao dịch', summary.financeEntries
+    .filter((entry) => entry.direction === 'EXPENSE' && entry.entry_type === 'STAFF_PAYMENT')
+    .reduce((total, entry) => total + Number(entry.amount), 0))
+  addCurrency('Lương còn lại theo kỳ', summary.staffPays.reduce((total, row) => total + (row.balance ?? 0), 0))
   addCurrency('Tổng thu thực tế', summary.incomeTotal)
   addCurrency('Tổng chi thực tế', summary.expenseTotal)
   addCurrency('Chênh lệch thu chi', summary.financeBalance)
+  rows.push(['Ghi chú', 'Các khoản thu học phí và trả lương trong tháng đã nằm trong tổng thu/chi thực tế; các số lũy kế học phí/lương gắn với kỳ dịch vụ.'])
 
   return { rows, formats }
 }

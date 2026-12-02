@@ -1,5 +1,13 @@
 export type FinanceDirection = "INCOME" | "EXPENSE";
 export type PaymentMethod = "CASH" | "BANK_TRANSFER" | "OTHER";
+export type MonthlyFinanceBatchScope = "TUITION" | "STAFF";
+
+export interface MonthlyFinanceBatchPayment {
+  class_id: string;
+  student_id?: string;
+  staff_id?: string;
+  amount: number;
+}
 
 export interface MonthlyFinanceInput {
   operation:
@@ -10,6 +18,7 @@ export interface MonthlyFinanceInput {
     | "save_tuition_collection_mode"
     | "confirm_prepaid_schedule"
     | "save_staff_rate"
+    | "apply_batch"
     | "record_payment"
     | "create_entry"
     | "update_entry"
@@ -33,6 +42,13 @@ export interface MonthlyFinanceInput {
   description?: string | null;
   id?: string;
   reason?: string;
+  scope?: MonthlyFinanceBatchScope;
+  student_rates?: Array<{ class_id: string; student_id: string; monthly_fee: number }>;
+  class_tuition_rates?: Array<{ class_id: string; session_fee: number }>;
+  student_discounts?: Array<{ class_id: string; student_id: string; discount_percent: number }>;
+  collection_modes?: Array<{ class_id: string; collection_mode: "POSTPAID" | "PREPAID" }>;
+  staff_rates?: Array<{ class_id: string; staff_id: string; session_fee: number }>;
+  payments?: MonthlyFinanceBatchPayment[];
 }
 
 export interface MonthlyFinanceResult {
@@ -41,6 +57,9 @@ export interface MonthlyFinanceResult {
   copied_student_discounts?: number;
   copied_collection_modes?: number;
   copied_staff_rates?: number;
+  saved_settings?: number;
+  saved_payments?: number;
+  payment_total?: number;
   entry_id?: string;
   saved?: boolean;
 }

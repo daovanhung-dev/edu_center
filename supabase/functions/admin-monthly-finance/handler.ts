@@ -20,6 +20,7 @@ export interface MonthlyFinanceStore {
   saveTuitionCollectionMode(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   confirmPrepaidSchedule(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   saveStaffRate(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
+  applyBatch(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   recordPayment(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   createEntry(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   updateEntry(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
@@ -38,6 +39,7 @@ const PAYMENT_METHODS: PaymentMethod[] = ["CASH", "BANK_TRANSFER", "OTHER"];
 const DIRECTIONS: FinanceDirection[] = ["INCOME", "EXPENSE"];
 const SESSION_TUITION_START_MONTH = "2026-11";
 const TUITION_COLLECTION_MODES = ["POSTPAID", "PREPAID"] as const;
+const MAX_BATCH_OPERATIONS = 500;
 
 function codedError(code: string): CodedError {
   return Object.assign(new Error(code), { code });
@@ -109,6 +111,26 @@ function parseDirection(value: unknown): FinanceDirection {
   return value as FinanceDirection;
 }
 
+function batchRows<T>(value: unknown, parse: (row: unknown) => T): T[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > MAX_BATCH_OPERATIONS) throw codedError("INVALID_INPUT");
+  return value.map(parse);
+}
+
+function assertUniqueBatchRows<T>(rows: readonly T[], key: (row: T) => string) {
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const value = key(row);
+    if (seen.has(value)) throw codedError("INVALID_INPUT");
+    seen.add(value);
+  }
+}
+
+function requireBatchObject(value: unknown): Record<string, unknown> {
+  if (!isObject(value)) throw codedError("INVALID_INPUT");
+  return value;
+}
+
 function requireInput(value: unknown): MonthlyFinanceInput {
   if (!isObject(value) || typeof value.operation !== "string") throw codedError("INVALID_INPUT");
   return value as unknown as MonthlyFinanceInput;
@@ -166,6 +188,96 @@ function normalizeOperation(input: MonthlyFinanceInput): MonthlyFinanceInput {
         staff_id: requireUuid(input.staff_id),
         session_fee: requireAmount(input.session_fee, true),
       };
+    case "apply_batch": {
+      const monthKey = requireMonth(input.month_key);
+      if (input.scope !== "TUITION" && input.scope !== "STAFF") throw codedError("INVALID_INPUT");
+      const studentRates = batchRows(input.student_rates, (value) => {
+        const row = requireBatchObject(value);
+        return {
+          class_id: requireUuid(row.class_id),
+          student_id: requireUuid(row.student_id),
+          monthly_fee: requireAmount(row.monthly_fee, true),
+        };
+      });
+      const classTuitionRates = batchRows(input.class_tuition_rates, (value) => {
+        const row = requireBatchObject(value);
+        return { class_id: requireUuid(row.class_id), session_fee: requireAmount(row.session_fee, true) };
+      });
+      const studentDiscounts = batchRows(input.student_discounts, (value) => {
+        const row = requireBatchObject(value);
+        return {
+          class_id: requireUuid(row.class_id),
+          student_id: requireUuid(row.student_id),
+          discount_percent: requireDiscountPercent(row.discount_percent),
+        };
+      });
+      const collectionModes = batchRows(input.collection_modes, (value) => {
+        const row = requireBatchObject(value);
+        if (typeof row.collection_mode !== "string"
+          || !TUITION_COLLECTION_MODES.includes(row.collection_mode as typeof TUITION_COLLECTION_MODES[number])) {
+          throw codedError("INVALID_INPUT");
+        }
+        return {
+          class_id: requireUuid(row.class_id),
+          collection_mode: row.collection_mode as "POSTPAID" | "PREPAID",
+        };
+      });
+      const staffRates = batchRows(input.staff_rates, (value) => {
+        const row = requireBatchObject(value);
+        return {
+          class_id: requireUuid(row.class_id),
+          staff_id: requireUuid(row.staff_id),
+          session_fee: requireAmount(row.session_fee, true),
+        };
+      });
+      const payments = batchRows(input.payments, (value) => {
+        const row = requireBatchObject(value);
+        return {
+          class_id: requireUuid(row.class_id),
+          student_id: row.student_id === undefined ? undefined : requireUuid(row.student_id),
+          staff_id: row.staff_id === undefined ? undefined : requireUuid(row.staff_id),
+          amount: requireAmount(row.amount),
+        };
+      });
+      const operationCount = studentRates.length + classTuitionRates.length + studentDiscounts.length
+        + collectionModes.length + staffRates.length + payments.length;
+      if (operationCount < 1 || operationCount > MAX_BATCH_OPERATIONS) throw codedError("INVALID_INPUT");
+
+      if (input.scope === "STAFF") {
+        if (studentRates.length || classTuitionRates.length || studentDiscounts.length || collectionModes.length
+          || payments.some((row) => !row.staff_id || row.student_id !== undefined)) throw codedError("INVALID_INPUT");
+      } else if (monthKey < SESSION_TUITION_START_MONTH) {
+        if (classTuitionRates.length || studentDiscounts.length || collectionModes.length || staffRates.length
+          || payments.some((row) => !row.student_id || row.staff_id !== undefined)) throw codedError("INVALID_INPUT");
+      } else if (studentRates.length || staffRates.length || payments.some((row) => !row.student_id || row.staff_id !== undefined)) {
+        throw codedError("INVALID_INPUT");
+      }
+
+      assertUniqueBatchRows(studentRates, (row) => `${row.class_id}:${row.student_id}`);
+      assertUniqueBatchRows(classTuitionRates, (row) => row.class_id);
+      assertUniqueBatchRows(studentDiscounts, (row) => `${row.class_id}:${row.student_id}`);
+      assertUniqueBatchRows(collectionModes, (row) => row.class_id);
+      assertUniqueBatchRows(staffRates, (row) => `${row.class_id}:${row.staff_id}`);
+      assertUniqueBatchRows(payments, (row) => input.scope === "STAFF"
+        ? `${row.class_id}:${row.staff_id}`
+        : `${row.class_id}:${row.student_id}`);
+
+      const transactionDate = payments.length ? requireDate(input.transaction_date) : undefined;
+      const paymentMethod = payments.length ? parsePaymentMethod(input.payment_method, true) : undefined;
+      return {
+        operation: input.operation,
+        scope: input.scope,
+        month_key: monthKey,
+        student_rates: studentRates,
+        class_tuition_rates: classTuitionRates,
+        student_discounts: studentDiscounts,
+        collection_modes: collectionModes,
+        staff_rates: staffRates,
+        payments,
+        transaction_date: transactionDate,
+        payment_method: paymentMethod,
+      };
+    }
     case "record_payment":
       if (input.target_type !== "TUITION" && input.target_type !== "STAFF") throw codedError("INVALID_INPUT");
       if (input.target_type === "STAFF") {
@@ -279,6 +391,9 @@ export function createMonthlyFinanceHandler(dependencies: MonthlyFinanceDependen
           break;
         case "save_staff_rate":
           result = await store.saveStaffRate(input, caller.user.id);
+          break;
+        case "apply_batch":
+          result = await store.applyBatch(input, caller.user.id);
           break;
         case "record_payment":
           result = await store.recordPayment(input, caller.user.id);

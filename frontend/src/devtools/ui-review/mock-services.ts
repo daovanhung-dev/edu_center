@@ -477,6 +477,66 @@ export async function saveMonthlyStaffRate(input: any) {
   monthlyStaffRateOverrides.set(`${input.month_key}:${input.class_id}:${input.staff_id}`, input.session_fee)
   return { saved: true }
 }
+export async function applyMonthlyFinanceBatch(input: any) {
+  await query(true)
+  for (const row of input.student_rates || []) {
+    monthlyStudentRateOverrides.set(`${input.month_key}:${row.class_id}:${row.student_id}`, row.monthly_fee)
+  }
+  for (const row of input.class_tuition_rates || []) {
+    monthlyClassTuitionRateOverrides.set(`${input.month_key}:${row.class_id}`, row.session_fee)
+  }
+  for (const row of input.student_discounts || []) {
+    monthlyStudentDiscountOverrides.set(`${input.month_key}:${row.class_id}:${row.student_id}`, row.discount_percent)
+  }
+  for (const row of input.collection_modes || []) {
+    const key = `${input.month_key}:${row.class_id}`
+    const previousMode = monthlyTuitionModeOverrides.get(key) ?? 'POSTPAID'
+    monthlyTuitionModeOverrides.set(key, row.collection_mode)
+    if (previousMode !== row.collection_mode) monthlyScheduleConfirmations.delete(key)
+  }
+  for (const row of input.staff_rates || []) {
+    monthlyStaffRateOverrides.set(`${input.month_key}:${row.class_id}:${row.staff_id}`, row.session_fee)
+  }
+
+  const transactionMonth = input.transaction_date?.slice(0, 7)
+  if (transactionMonth && input.payments?.length) {
+    const entries = monthlyFinanceEntryOverrides.get(transactionMonth) || []
+    for (const payment of input.payments) {
+      const isTuition = input.scope === 'TUITION'
+      const targetId = isTuition
+        ? input.month_key >= '2026-11'
+          ? `qa-class-tuition-rate-${payment.class_id}-${input.month_key}`
+          : `qa-student-rate-${payment.class_id}-${payment.student_id}-${input.month_key}`
+        : `qa-staff-rate-${payment.class_id}-${payment.staff_id}-${input.month_key}`
+      entries.push({
+        id: `qa-entry-batch-${Date.now()}-${entries.length}`,
+        direction: isTuition ? 'INCOME' : 'EXPENSE',
+        entry_type: isTuition ? 'TUITION_PAYMENT' : 'STAFF_PAYMENT',
+        category: isTuition ? 'Học phí' : 'Lương buổi',
+        amount: payment.amount,
+        transaction_date: input.transaction_date,
+        payment_method: input.payment_method,
+        description: 'QA- Thanh toán trong UI review',
+        class_id: payment.class_id,
+        student_id: isTuition ? payment.student_id ?? 'qa-student-1' : null,
+        staff_id: isTuition ? null : payment.staff_id,
+        student_rate_id: isTuition && input.month_key < '2026-11' ? targetId : null,
+        class_tuition_rate_id: isTuition && input.month_key >= '2026-11' ? targetId : null,
+        staff_rate_id: isTuition ? null : targetId,
+        archived_at: null,
+        classes: classes.find((item) => item.id === payment.class_id) ?? null,
+      })
+    }
+    monthlyFinanceEntryOverrides.set(transactionMonth, entries)
+  }
+  return {
+    saved: true,
+    saved_settings: (input.student_rates?.length || 0) + (input.class_tuition_rates?.length || 0)
+      + (input.student_discounts?.length || 0) + (input.collection_modes?.length || 0) + (input.staff_rates?.length || 0),
+    saved_payments: input.payments?.length || 0,
+    payment_total: (input.payments || []).reduce((total: number, row: any) => total + row.amount, 0),
+  }
+}
 export async function recordMonthlyFinancePayment(input: any) {
   await query(true)
   const entries = monthlyFinanceEntryOverrides.get(today.slice(0, 7)) || []
@@ -1201,4 +1261,28 @@ export async function submitParentFeedback(input: any) {
   return { accepted: true as const }
 }
 export async function reviewTimesheet(input: any) { const row = timesheets.find((item) => item.id === input.timesheet_id); if (row) { row.status = input.approve ? 'APPROVED' : 'REJECTED'; row.rejection_reason = input.reason || null }; return row }
+export async function updateTimesheetStatus(input: any) {
+  await query(true)
+  const row = timesheets.find((item) => item.id === input.timesheet_id)
+  if (row) {
+    row.status = input.status
+    row.rejection_reason = input.status === 'REJECTED' ? input.reason : null
+  }
+  return { timesheet_id: input.timesheet_id, status: input.status, changed: Boolean(row) }
+}
+export async function bulkApproveTimesheetsForMonth(month_key: string) {
+  await query(true)
+  const pending = timesheets.filter((row) => row.status === 'PENDING'
+    && row.sessions?.scheduled_start_at?.startsWith(month_key))
+  pending.forEach((row) => { row.status = 'APPROVED' })
+  return { month_key, timesheets_approved: pending.length }
+}
+export async function syncTimesheetsFromSchedule(month_key: string) {
+  await query(true)
+  return {
+    month_key, sessions_completed: 0, sessions_synced: 0, sessions_skipped_incomplete: 0,
+    sessions_skipped_without_teacher: 0, timesheets_created_approved: 0, timesheets_approved: 0,
+    timesheets_revoked: 0, timesheets_rejected: 0, timesheets_preserved: 0, teacher_eligibility_updated: 0,
+  }
+}
 export async function updateMyStaffProfile(input: any) { Object.assign(teachers[0], input) }

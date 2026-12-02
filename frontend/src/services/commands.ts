@@ -231,6 +231,27 @@ export function syncTimesheetsFromSchedule(month_key: string) {
 
 export type MonthlyFinancePaymentMethod = 'CASH' | 'BANK_TRANSFER' | 'OTHER'
 export type MonthlyFinanceDirection = 'INCOME' | 'EXPENSE'
+export type MonthlyFinanceBatchInput = {
+  month_key: string
+  scope: 'TUITION' | 'STAFF'
+  student_rates?: Array<{ class_id: string; student_id: string; monthly_fee: number }>
+  class_tuition_rates?: Array<{ class_id: string; session_fee: number }>
+  student_discounts?: Array<{ class_id: string; student_id: string; discount_percent: number }>
+  collection_modes?: Array<{ class_id: string; collection_mode: 'POSTPAID' | 'PREPAID' }>
+  staff_rates?: Array<{ class_id: string; staff_id: string; session_fee: number }>
+  payments?: Array<{ class_id: string; student_id?: string; staff_id?: string; amount: number }>
+  transaction_date?: string
+  payment_method?: MonthlyFinancePaymentMethod
+}
+
+export function applyMonthlyFinanceBatch(input: MonthlyFinanceBatchInput) {
+  return invokeFunction<MonthlyFinanceBatchInput & { operation: 'apply_batch' }, {
+    saved: true
+    saved_settings: number
+    saved_payments: number
+    payment_total: number
+  }>('admin-monthly-finance', { operation: 'apply_batch', ...input })
+}
 
 export function copyPreviousMonthlyFinanceRates(month_key: string) {
   return invokeFunction<{ operation: 'copy_previous_month'; month_key: string }, {

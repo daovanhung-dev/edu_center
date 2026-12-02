@@ -15,6 +15,7 @@ const adminPaths = [
   ['/admin/sessions', 'sessions'],
   [monthlySummaryPaths.classes, 'monthly-learning-classes'],
   [monthlySummaryPaths.students, 'monthly-learning-students'],
+  [monthlySummaryPaths.accountingOverview, 'monthly-finance-overview'],
   [monthlySummaryPaths.tuition, 'monthly-finance-tuition'],
   [monthlySummaryPaths.staffPay, 'monthly-finance-staff-pay'],
   [monthlySummaryPaths.cashFlow, 'monthly-finance-cash-flow'],
@@ -58,6 +59,7 @@ describe('AppLayout route view lifecycle', () => {
       sessions: vi.fn(),
       'monthly-learning-classes': vi.fn(),
       'monthly-learning-students': vi.fn(),
+      'monthly-finance-overview': vi.fn(),
       'monthly-finance-tuition': vi.fn(),
       'monthly-finance-staff-pay': vi.fn(),
       'monthly-finance-cash-flow': vi.fn(),
@@ -183,9 +185,10 @@ describe('AppLayout route view lifecycle', () => {
     expect(groupLabels).toContain('Tổng kết tháng')
     expect(groupLabels).toContain('Thêm')
     expect(wrapper.find(`.app-sidebar a[href="${monthlySummaryPaths.classes}"]`).exists()).toBe(true)
+    expect(wrapper.find(`.app-sidebar a[href="${monthlySummaryPaths.accountingOverview}"]`).exists()).toBe(true)
     expect(wrapper.find(`.app-sidebar a[href="${monthlySummaryPaths.cashFlow}"]`).exists()).toBe(true)
     expect(wrapper.find('.app-sidebar a[href="/admin/parent-feedback"]').text()).toContain('Phản hồi từ phụ huynh')
-    expect(monthlySummaryScreens).toHaveLength(5)
+    expect(monthlySummaryScreens).toHaveLength(6)
 
     wrapper.unmount()
   })
