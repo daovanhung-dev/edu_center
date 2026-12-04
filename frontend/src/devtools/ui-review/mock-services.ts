@@ -335,10 +335,10 @@ export function getSessionsForMonth(monthStart: string) {
   ]
   return query(rows)
 }
-export async function getMonthlySummary(monthKey: string, includeTuitionAudit = false) {
+export async function getMonthlySummary(monthKey: string) {
   if (reviewState.mode === 'error') throw new Error('Lỗi mô phỏng QA. Hãy thử lại để kiểm tra trạng thái lỗi.')
   if (reviewState.mode === 'slow') await new Promise((resolve) => setTimeout(resolve, 1100))
-  if (reviewState.mode === 'empty') return buildMonthlySummary(monthKey, [], [], [], [], [], [], [], [], [], [], [], [], [], includeTuitionAudit)
+  if (reviewState.mode === 'empty') return buildMonthlySummary(monthKey, [], [])
 
   const { startInclusive, endExclusive } = getMonthlySummaryMonthBounds(monthKey)
   const monthSessions = sessions.filter((session) => {
@@ -435,14 +435,10 @@ export async function getMonthlySummary(monthKey: string, includeTuitionAudit = 
   const priorEntries = monthlyFinanceEntryOverrides.get(monthKey) || [
     { id: `qa-entry-operations-${monthKey}`, direction: 'EXPENSE', entry_type: 'MANUAL', category: 'Vận hành', amount: 120000, transaction_date: `${monthKey}-22`, payment_method: 'CASH', description: 'QA- Chi phí vật dụng lớp', class_id: 'qa-class-1', student_id: null, staff_id: null, student_rate_id: null, class_tuition_rate_id: null, staff_rate_id: null, archived_at: null, classes: classes[0] },
   ]
-  return buildMonthlySummary(monthKey, monthSessions, rosterRows, monthMemberships, assignments, studentRates, staffRates, priorEntries, priorEntries, classTuitionRates, studentTuitionDiscounts, tuitionNextSessions, tuitionNextRosterRows, tuitionSettings, includeTuitionAudit)
+  return buildMonthlySummary(monthKey, monthSessions, rosterRows, monthMemberships, assignments, studentRates, staffRates, priorEntries, priorEntries, classTuitionRates, studentTuitionDiscounts, tuitionNextSessions, tuitionNextRosterRows, tuitionSettings)
 }
 export async function getMonthlyLearningSummary(monthKey: string) { return getMonthlySummary(monthKey) }
 export async function getMonthlyFinanceSummary(monthKey: string) { return getMonthlySummary(monthKey) }
-export async function getMonthlyTuitionAudit(monthKey: string) {
-  const summary = await getMonthlySummary(monthKey, true)
-  return { summary, students: summary.tuitionAudit ?? [] }
-}
 
 export async function copyPreviousMonthlyFinanceRates(month_key: string) {
   await query(true)

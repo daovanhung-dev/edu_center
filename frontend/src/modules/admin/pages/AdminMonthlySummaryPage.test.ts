@@ -10,7 +10,6 @@ const mocks = vi.hoisted(() => ({
   getMonthlyLearningSummary: vi.fn(),
   getMonthlyFinanceSummary: vi.fn(),
   getMonthlySummary: vi.fn(),
-  getMonthlyTuitionAudit: vi.fn(),
   downloadMonthlySummaryWorkbook: vi.fn(),
   applyMonthlyFinanceBatch: vi.fn(),
   copyPreviousMonthlyFinanceRates: vi.fn(),
@@ -24,7 +23,6 @@ vi.mock('@/services/data-queries', () => ({
   getMonthlyLearningSummary: mocks.getMonthlyLearningSummary,
   getMonthlyFinanceSummary: mocks.getMonthlyFinanceSummary,
   getMonthlySummary: mocks.getMonthlySummary,
-  getMonthlyTuitionAudit: mocks.getMonthlyTuitionAudit,
 }))
 vi.mock('@/modules/admin/utils/monthly-summary-export', () => ({
   downloadMonthlySummaryWorkbook: mocks.downloadMonthlySummaryWorkbook,
@@ -140,18 +138,6 @@ describe('AdminMonthlySummaryPage child screens', () => {
     mocks.getMonthlyLearningSummary.mockReset().mockImplementation(async (monthKey: string) => summary(monthKey))
     mocks.getMonthlyFinanceSummary.mockReset().mockImplementation(async (monthKey: string) => summary(monthKey))
     mocks.getMonthlySummary.mockReset().mockImplementation(async (monthKey: string) => summary(monthKey))
-    mocks.getMonthlyTuitionAudit.mockReset().mockImplementation(async (monthKey: string) => {
-      const currentSummary = summary(monthKey)
-      const students = currentSummary.studentFees.map((student) => ({
-        ...student,
-        sessions: [{
-          sessionId: 'qa-audit-session', scheduledStartAt: `${monthKey}-12T10:00:00+07:00`, status: 'COMPLETED',
-          attendanceStatus: 'PRESENT', purpose: 'SERVICE', inRoster: true, membershipEffective: true,
-          decision: 'SERVICE_INCLUDED', reason: 'ELIGIBLE',
-        }],
-      }))
-      return { summary: currentSummary, students }
-    })
     mocks.downloadMonthlySummaryWorkbook.mockReset().mockResolvedValue(undefined)
     mocks.downloadMonthlyStaffPayPng.mockReset().mockResolvedValue(undefined)
     mocks.downloadMonthlyStaffPayWorkbook.mockReset().mockResolvedValue(undefined)
@@ -214,40 +200,38 @@ describe('AdminMonthlySummaryPage child screens', () => {
     })
   })
 
-  it('runs a read-only tuition audit for the selected month and shows per-session details', async () => {
+  it('updates tuition from fresh selected-month data and reports the recalculated amount and counts', async () => {
     setRoute(monthlySummaryPaths.tuition)
     const wrapper = mountPage()
     await flushPromises()
 
-    await wrapper.get('[aria-label="Đối soát học phí"]').trigger('click')
+    const updatedSummary = summary('2026-11', {
+      studentFees: [{ ...summary('2026-11').studentFees[0]!, eligibleSessionCount: 2, billableSessionCount: 2, amountDue: 500000 }],
+      tuitionDueTotal: 500000,
+    })
+    mocks.getMonthlyFinanceSummary.mockResolvedValueOnce(updatedSummary)
+    await wrapper.get('[aria-label="Cập nhật học phí"]').trigger('click')
     await flushPromises()
 
-    expect(mocks.getMonthlyTuitionAudit).toHaveBeenCalledWith('2026-11')
-    expect(document.body.textContent).toContain('Đối soát học phí')
-    expect(document.body.textContent).toContain('QA An')
-    expect(document.body.textContent).toContain('Được tính vào kỳ phí')
+    expect(mocks.getMonthlyFinanceSummary).toHaveBeenCalledTimes(2)
+    expect(mocks.getMonthlyFinanceSummary).toHaveBeenLastCalledWith('2026-11')
+    expect(wrapper.text()).toContain('Đã cập nhật học phí tháng 2026-11: 1 lượt học sinh, 2 lượt buổi tính phí.')
+    expect(wrapper.text()).toContain('500.000')
     expect(mocks.applyMonthlyFinanceBatch).not.toHaveBeenCalled()
     expect(mocks.createMonthlyFinanceEntry).not.toHaveBeenCalled()
   })
 
-  it('shows an audit error and retries without changing financial records', async () => {
+  it('shows a fresh-load failure without changing financial records', async () => {
     setRoute(monthlySummaryPaths.tuition)
-    mocks.getMonthlyTuitionAudit.mockRejectedValueOnce(new Error('QA audit read failure'))
     const wrapper = mountPage()
     await flushPromises()
+    mocks.getMonthlyFinanceSummary.mockRejectedValueOnce(new Error('QA tuition refresh failure'))
 
-    await wrapper.get('[aria-label="Đối soát học phí"]').trigger('click')
+    await wrapper.get('[aria-label="Cập nhật học phí"]').trigger('click')
     await flushPromises()
-    expect(document.body.textContent).toContain('Chưa đối soát được học phí')
-
-    const retryButton = Array.from(document.body.querySelectorAll('button')).find((button) => button.textContent?.includes('Thử đối soát lại'))
-    expect(retryButton).toBeTruthy()
-    retryButton!.click()
-    await flushPromises()
-
-    expect(mocks.getMonthlyTuitionAudit).toHaveBeenCalledTimes(2)
-    expect(document.body.textContent).toContain('Được tính vào kỳ phí')
+    expect(wrapper.text()).toContain('Không tải được tổng kết tháng')
     expect(mocks.applyMonthlyFinanceBatch).not.toHaveBeenCalled()
+    expect(mocks.createMonthlyFinanceEntry).not.toHaveBeenCalled()
   })
 
   it('exports the complete selected-month report independently of visible student filters', async () => {

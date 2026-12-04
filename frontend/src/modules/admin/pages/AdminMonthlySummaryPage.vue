@@ -4,7 +4,6 @@ import { onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import AppIcon from '@/app/components/AppIcon.vue'
 import AppPageHeader from '@/app/components/AppPageHeader.vue'
 import AppState from '@/app/components/AppState.vue'
-import MonthlyTuitionAuditModal from '@/modules/admin/components/MonthlyTuitionAuditModal.vue'
 import {
   archiveMonthlyFinanceEntry,
   copyPreviousMonthlyFinanceRates,
@@ -16,9 +15,9 @@ import {
   type MonthlyFinanceBatchInput,
   type MonthlyFinancePaymentMethod,
 } from '@/services/commands'
-import { getMonthlyFinanceSummary, getMonthlyLearningSummary, getMonthlySummary, getMonthlyTuitionAudit } from '@/services/data-queries'
+import { getMonthlyFinanceSummary, getMonthlyLearningSummary, getMonthlySummary } from '@/services/data-queries'
 import type { AttendanceStatus, SessionStatus } from '@/shared/types/domain'
-import type { MonthlyFinanceEntry, MonthlySummary, MonthlySummaryPerformance, MonthlySummaryStaffPay, MonthlySummaryStudentFee, MonthlyTuitionAuditResult } from '@/shared/utils/monthly-summary'
+import type { MonthlyFinanceEntry, MonthlySummary, MonthlySummaryPerformance, MonthlySummaryStaffPay, MonthlySummaryStudentFee } from '@/shared/utils/monthly-summary'
 import { downloadMonthlySummaryWorkbook } from '@/modules/admin/utils/monthly-summary-export'
 import { downloadMonthlyStaffPayPng, downloadMonthlyStaffPayWorkbook, type MonthlyStaffPayView } from '@/modules/admin/utils/monthly-staff-pay-export'
 import { groupMonthlyStaffCalendar, groupMonthlyStaffPays } from '@/modules/admin/utils/monthly-staff-pay'
@@ -82,10 +81,6 @@ const selectedMonth = ref(monthFromRoute(route.query.month) ?? getBusinessDateKe
 const summary = ref<MonthlySummary | null>(null)
 const loading = ref(false)
 const exportBusy = ref(false)
-const tuitionAuditBusy = ref(false)
-const tuitionAuditOpen = ref(false)
-const tuitionAuditError = ref('')
-const tuitionAuditResult = ref<MonthlyTuitionAuditResult | null>(null)
 const staffWorkbookBusy = ref(false)
 const staffPngBusy = ref(false)
 const staffPayView = ref<MonthlyStaffPayView>('calendar')
@@ -94,7 +89,7 @@ const errorMessage = ref('')
 const actionMessage = ref('')
 const actionError = ref(false)
 const actionBusy = ref(false)
-const reportBusy = computed(() => actionBusy.value || exportBusy.value || staffWorkbookBusy.value || staffPngBusy.value || tuitionAuditBusy.value)
+const reportBusy = computed(() => actionBusy.value || exportBusy.value || staffWorkbookBusy.value || staffPngBusy.value)
 const paymentDate = ref(defaultDateForMonth(selectedMonth.value))
 const paymentMethod = ref<MonthlyFinancePaymentMethod>('CASH')
 const studentRateDrafts = reactive<Record<string, string>>({})
@@ -453,30 +448,18 @@ async function refreshSummary() {
   await load()
 }
 
-async function refreshTuitionAudit() {
-  const monthKey = selectedMonth.value
-  tuitionAuditBusy.value = true
-  tuitionAuditError.value = ''
-  try {
-    const result = await getMonthlyTuitionAudit(monthKey)
-    if (monthKey !== selectedMonth.value) return
-    summary.value = result.summary
-    syncDrafts(result.summary)
-    tuitionAuditResult.value = result
-  } catch (error) {
-    tuitionAuditError.value = normalizeAppError(error, 'Không tải được dữ liệu đối soát học phí. Vui lòng thử lại.').message
-  } finally {
-    tuitionAuditBusy.value = false
-  }
-}
-
-async function runTuitionAudit() {
+async function updateTuitionSummary() {
   if (loading.value || reportBusy.value) return
-  if (!confirmPendingDrafts('đối soát học phí')) return
-  if (hasPendingBatchDrafts.value && summary.value) syncDrafts(summary.value)
-  tuitionAuditResult.value = null
-  tuitionAuditOpen.value = true
-  await refreshTuitionAudit()
+  if (!confirmPendingDrafts('cập nhật học phí')) return
+  const monthKey = selectedMonth.value
+  const loaded = await load(monthKey)
+  if (!loaded || monthKey !== selectedMonth.value || summary.value?.monthKey !== monthKey) return
+  const studentCount = summary.value.studentFees.length
+  const billableSessionCount = summary.value.studentFees.reduce((total, row) => total + (
+    row.billingModel === 'CLASS_SESSION' ? row.billableSessionCount : row.eligibleSessionCount
+  ), 0)
+  actionMessage.value = `Đã cập nhật học phí tháng ${monthKey}: ${studentCount} lượt học sinh, ${billableSessionCount} lượt buổi tính phí.`
+  actionError.value = false
 }
 
 function screenDestination(path: string) {
@@ -1179,12 +1162,12 @@ onBeforeUnmount(() => { requestVersion += 1 })
         <div class="monthly-summary-section-heading">
           <div><p class="monthly-summary-eyebrow">Học phí</p><h2 id="monthly-summary-tuition-title">{{ usesClassSessionTuition ? 'Phải thu theo lớp' : 'Phải thu theo học sinh' }}</h2></div>
           <div class="monthly-summary-section-actions">
-            <button class="btn btn-primary" type="button" aria-label="Đối soát học phí" :disabled="loading || reportBusy" :aria-busy="tuitionAuditBusy" @click="runTuitionAudit"><AppIcon name="refresh" :size="15" /> Đối soát học phí</button>
+            <button class="btn btn-primary" type="button" aria-label="Cập nhật học phí" :disabled="loading || reportBusy" :aria-busy="loading" @click="updateTuitionSummary"><AppIcon name="refresh" :size="15" /> Cập nhật học phí</button>
             <button class="btn btn-outline-primary" type="button" :disabled="reportBusy" @click="copyRates"><AppIcon name="refresh" :size="15" /> Sao chép mức tháng trước</button>
           </div>
         </div>
-        <p v-if="usesClassSessionTuition" class="monthly-summary-footnote monthly-summary-footnote--top">Thu sau chỉ tính buổi đã hoàn tất có học sinh trong roster và membership hiệu lực; trạng thái điểm danh không đổi phí. Thu trước dựa trên buổi đã lập cho tháng kế tiếp, lấy buổi có phép trong tháng thu để bù và cần chốt lịch trước khi thu.</p>
-        <p v-else class="monthly-summary-footnote monthly-summary-footnote--top">Nhập mức tháng theo từng học sinh. Chỉ tính buổi không bị hủy có học sinh trong roster khi membership còn hiệu lực; điểm danh không ảnh hưởng số buổi phân bổ.</p>
+        <p v-if="usesClassSessionTuition" class="monthly-summary-footnote monthly-summary-footnote--top">Thu sau chỉ tính buổi đã hoàn tất có học sinh trong roster và membership hiệu lực; vắng hoặc vắng có phép không tính học phí, các trạng thái khác được tính. Thu trước dựa trên buổi đã lập cho tháng kế tiếp; buổi hoàn tất vắng hoặc vắng có phép trong tháng thu được bù tối đa bằng số buổi dịch vụ và cần chốt lịch trước khi thu.</p>
+        <p v-else class="monthly-summary-footnote monthly-summary-footnote--top">Nhập mức tháng theo từng học sinh. Số buổi phân bổ lấy các buổi không hủy có học sinh trong roster và membership hiệu lực, trừ buổi vắng hoặc vắng có phép.</p>
         <div class="monthly-summary-cash-grid monthly-summary-cash-grid--three">
           <article><span>Học phí phải thu</span><strong>{{ formatMoney(summary.tuitionDueTotal) }}</strong></article>
           <article><span>Đã thu lũy kế cho kỳ dịch vụ</span><strong>{{ formatMoney(summary.tuitionPaidTotal) }}</strong></article>
@@ -1313,14 +1296,6 @@ onBeforeUnmount(() => { requestVersion += 1 })
     </template>
     <AppState v-else kind="empty" title="Chọn tháng tổng kết" message="Chọn tháng để xem hoạt động, học tập và tài chính của trung tâm." />
   </section>
-  <MonthlyTuitionAuditModal
-    v-model="tuitionAuditOpen"
-    :busy="tuitionAuditBusy"
-    :error-message="tuitionAuditError"
-    :result="tuitionAuditResult"
-    :month-key="selectedMonth"
-    @retry="refreshTuitionAudit"
-  />
 </template>
 
 <style scoped>

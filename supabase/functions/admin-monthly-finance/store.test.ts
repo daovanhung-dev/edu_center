@@ -37,12 +37,16 @@ function fakeSql(options: FakeOptions = {}) {
     if (sql.includes("select id, class_id, year, month, session_fee from public.monthly_finance_tuition_class_rates")) {
       return [{ id: QA_RATE, class_id: QA_CLASS, year: 2026, month: 11, session_fee: 101 }];
     }
+    if (sql.includes("select id, class_id, student_id, monthly_fee from public.monthly_finance_student_rates")) {
+      return [{ id: QA_RATE, class_id: QA_CLASS, student_id: QA_STUDENT, monthly_fee: 900 }];
+    }
     if (sql.includes("select collection_mode, schedule_confirmed_at")) return [{ collection_mode: mode, schedule_confirmed_at: confirmedAt }];
     if (sql.includes("select schedule_confirmed_at")) return [{ schedule_confirmed_at: confirmedAt }];
     if (sql.includes("select id from public.class_memberships")) return [{ id: "f0720000-0000-0000-0000-000000000701" }];
     if (sql.includes("select id from public.students")) return [{ id: QA_STUDENT }];
     if (sql.includes("select discount_percent from public.monthly_finance_tuition_student_discounts")) return [{ discount_percent: 50 }];
     if (sql.includes("with service_sessions as")) return [{ amount_due: options.amountDue ?? 51, amount_paid: options.amountPaid ?? 0 }];
+    if (sql.includes("with month_sessions as")) return [{ amount_due: options.amountDue ?? 100, amount_paid: options.amountPaid ?? 0 }];
     if (sql.includes("select exists ( select 1 from public.monthly_finance_entries entry")) return [{ exists: options.paymentExists ?? false }];
     if (sql.includes("insert into public.monthly_finance_entries(")) return [{ id: "f0720000-0000-0000-0000-000000000801" }];
     if (sql.includes("returning to_jsonb(monthly_finance_staff_rates) as row")) {
@@ -83,11 +87,11 @@ function fakeSql(options: FakeOptions = {}) {
   return { store: createMonthlyFinanceStore(sql), queries, transactions };
 }
 
-function paymentInput(amount = 51): MonthlyFinanceInput {
+function paymentInput(amount = 51, tuitionModel: "MONTHLY" | "CLASS_SESSION" = "CLASS_SESSION"): MonthlyFinanceInput {
   return {
     operation: "record_payment",
     target_type: "TUITION",
-    tuition_model: "CLASS_SESSION",
+    tuition_model: tuitionModel,
     target_id: QA_RATE,
     student_id: QA_STUDENT,
     amount,
@@ -112,27 +116,40 @@ Deno.test("refuses prepaid tuition until the class schedule is confirmed", async
   assert(!queries.some((query) => query.sql.includes("insert into public.monthly_finance_entries")), "a rejected payment must not be written");
 });
 
-Deno.test("recalculates prepaid payment using roster, service month, excused makeup and discount", async () => {
+Deno.test("recalculates prepaid payment using roster, service month, absent and excused credits", async () => {
   const { store, queries } = fakeSql({ mode: "PREPAID", confirmedAt: "2026-11-30T10:00:00Z", amountDue: 51 });
   const result = await store.recordPayment(paymentInput(), QA_ADMIN);
   const dueQuery = queries.find((query) => query.sql.includes("with service_sessions as"));
   assert(result.saved === true, "a payment within the recomputed prepaid balance should save");
   assert(dueQuery?.sql.includes("public.session_students"), "the server must require student roster membership on each session");
-  assert(dueQuery?.sql.includes("attendance.status = 'EXCUSED'"), "makeup credits must come from EXCUSED attendance");
+  assert(dueQuery?.sql.includes("attendance.status in ('ABSENT', 'EXCUSED')"), "makeup credits must come from ABSENT or EXCUSED attendance");
+  assert(dueQuery?.sql.includes("and not exists ( select 1 from public.student_attendances attendance"), "absent and excused service sessions must not be billed");
   assert(dueQuery?.sql.includes("public.class_memberships"), "the server must check membership effective on the business date");
-  assert(dueQuery?.sql.includes("greatest(0, counts.eligible - least(counts.eligible, makeup.excused_count))"), "makeups are capped before applying the discount");
+  assert(dueQuery?.sql.includes("greatest(0, counts.eligible - least(counts.eligible, makeup.non_billable_count))"), "makeups are capped before applying the discount");
   assert(dueQuery?.sql.includes("Asia/Ho_Chi_Minh"), "session boundaries must use the business timezone");
   assert(queries.some((query) => query.sql.includes("s.status = 'COMPLETED'")), "the makeup source only includes completed sessions");
 });
 
-Deno.test("calculates postpaid payments from completed rostered sessions without an attendance requirement", async () => {
+Deno.test("calculates postpaid payments from completed rostered sessions excluding absences", async () => {
   const { store, queries } = fakeSql({ mode: "POSTPAID", amountDue: 400 });
   const result = await store.recordPayment(paymentInput(400), QA_ADMIN);
   const dueQuery = queries.find((query) => query.sql.includes("with service_sessions as"));
   assert(result.saved === true, "a valid postpaid balance should be payable without schedule confirmation");
   assert(dueQuery?.sql.includes("s.status <> 'CANCELLED'") && dueQuery.sql.includes("s.status = 'COMPLETED'"), "postpaid only counts completed sessions");
+  assert(dueQuery?.sql.includes("attendance.status in ('ABSENT', 'EXCUSED')"), "postpaid excludes absent and excused attendance");
   assert(dueQuery?.values.includes(false), "the server disables prepaid makeup credits in postpaid mode");
   assert(!queries.some((query) => query.sql.includes("PREPAID_SCHEDULE_NOT_CONFIRMED")), "postpaid must not require schedule confirmation");
+});
+
+Deno.test("recalculates legacy monthly tuition with roster and attendance exclusions", async () => {
+  const { store, queries } = fakeSql({ amountDue: 100 });
+  const result = await store.recordPayment(paymentInput(100, "MONTHLY"), QA_ADMIN);
+  const dueQuery = queries.find((query) => query.sql.includes("with month_sessions as"));
+  assert(result.saved === true, "a valid recalculated legacy monthly balance should be payable");
+  assert(dueQuery?.sql.includes("public.session_students"), "monthly tuition must require the student to be in the session roster");
+  assert(dueQuery?.sql.includes("public.student_attendances"), "monthly tuition must read attendance status");
+  assert(dueQuery?.sql.includes("not exists ( select 1 from public.student_attendances attendance"), "monthly tuition must exclude absent and excused sessions");
+  assert(dueQuery?.sql.includes("public.class_memberships"), "monthly tuition must keep membership date eligibility");
 });
 
 Deno.test("rejects prepaid overpayment against the recomputed server-side balance", async () => {

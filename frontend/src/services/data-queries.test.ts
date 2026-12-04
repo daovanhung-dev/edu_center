@@ -63,7 +63,7 @@ vi.mock('./supabase', () => ({
 
 vi.mock('./edge-functions', () => ({ invokeFunction: mockState.invokeFunction }))
 
-import { getClassActiveRosterSize, getClassRosterForExport, getMonthlyFinanceSummary, getMonthlyLearningSummary, getMonthlySummary, getMonthlyTuitionAudit, getMyAttendance, getMySessions, getMyTimesheets, getParentFeedbackDetail, getParentFeedbackList, getSessionRosterProtection, getSessionsForMonth, getSessionAttendanceSummaries, getSessionStudents, getStudentCurrentClasses, getStudentHistory, getStudentIntakeDuplicateIdentities, getStudentsCurrentClassSummaries, getTimesheets } from './data-queries'
+import { getClassActiveRosterSize, getClassRosterForExport, getMonthlyFinanceSummary, getMonthlyLearningSummary, getMonthlySummary, getMyAttendance, getMySessions, getMyTimesheets, getParentFeedbackDetail, getParentFeedbackList, getSessionRosterProtection, getSessionsForMonth, getSessionAttendanceSummaries, getSessionStudents, getStudentCurrentClasses, getStudentHistory, getStudentIntakeDuplicateIdentities, getStudentsCurrentClassSummaries, getTimesheets } from './data-queries'
 
 const assignedStaffRelation = 'staff!session_staff_staff_id_fkey('
 
@@ -267,7 +267,7 @@ describe('monthly summary query', () => {
       classes: { id: 'qa-class-1', code: 'QA-1', name: 'QA Toán' },
     }]
     mockState.responses.session_students = [
-      { session_id: 'qa-session-finance', student_id: 'qa-student-1', student_attendances: [{ status: 'EXCUSED' }] },
+      { session_id: 'qa-session-finance', student_id: 'qa-student-1', student_attendances: [{ status: 'PRESENT' }] },
       { session_id: 'qa-session-finance-next', student_id: 'qa-student-1' },
     ]
     mockState.responses.monthly_finance_tuition_class_rates = [{ id: 'qa-class-rate', class_id: 'qa-class-1', session_fee: 100 }]
@@ -288,30 +288,6 @@ describe('monthly summary query', () => {
       && columns === 'session_id,student_id,students(id,student_code,full_name),student_attendances(id,status,homework_score)')).toBe(true)
     expect(mockState.selections.some(({ table, columns }) => table === 'session_students' && columns === 'session_id,student_id')).toBe(true)
     expect(mockState.calls).toContainEqual({ table: 'sessions', method: 'gte', args: ['scheduled_start_at', '2026-11-30T17:00:00.000Z'] })
-  })
-
-  it('loads a fresh tuition audit with all session rows and eligibility reasons', async () => {
-    mockState.responses.sessions = [
-      { id: 'qa-audit-completed', class_id: 'qa-class-1', status: 'COMPLETED', scheduled_start_at: '2026-11-05T10:00:00+07:00', classes: { id: 'qa-class-1', code: 'QA-1', name: 'QA Toán' } },
-      { id: 'qa-audit-scheduled', class_id: 'qa-class-1', status: 'SCHEDULED', scheduled_start_at: '2026-11-12T10:00:00+07:00', classes: { id: 'qa-class-1', code: 'QA-1', name: 'QA Toán' } },
-    ]
-    mockState.responses.class_memberships = [{
-      class_id: 'qa-class-1', student_id: 'qa-student-1', start_date: '2026-11-01', end_date: null, status: 'ACTIVE',
-      students: { id: 'qa-student-1', student_code: 'QA-S1', full_name: 'QA An', status: 'ACTIVE' },
-      classes: { id: 'qa-class-1', code: 'QA-1', name: 'QA Toán' },
-    }]
-    mockState.responses.session_students = [{ session_id: 'qa-audit-completed', student_id: 'qa-student-1' }]
-    mockState.responses.monthly_finance_tuition_class_rates = [{ id: 'qa-class-rate', class_id: 'qa-class-1', session_fee: 125 }]
-
-    const result = await getMonthlyTuitionAudit('2026-11')
-
-    expect(result.summary.studentFees[0]).toMatchObject({ eligibleSessionCount: 1, amountDue: 125 })
-    expect(result.students[0]?.sessions).toEqual(expect.arrayContaining([
-      expect.objectContaining({ sessionId: 'qa-audit-completed', decision: 'SERVICE_INCLUDED' }),
-      expect.objectContaining({ sessionId: 'qa-audit-scheduled', decision: 'SERVICE_EXCLUDED', reason: 'SESSION_NOT_COMPLETED' }),
-    ]))
-    expect(mockState.selections.some(({ table }) => table === 'session_students')).toBe(true)
-    expect(mockState.rpcCalls).toEqual([])
   })
 
   it('loads class tuition rates and student discounts from the November 2026 model', async () => {

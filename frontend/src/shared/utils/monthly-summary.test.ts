@@ -230,8 +230,8 @@ describe('monthly summary', () => {
     ]))
   })
 
-  it('charges postpaid only for completed rostered sessions and ignores attendance status', () => {
-    const statuses = ['PRESENT', 'LATE', 'ABSENT', 'EXCUSED'] as const
+  it('charges completed rostered sessions except absences and excused absences', () => {
+    const statuses = ['PRESENT', 'LATE', 'ABSENT', 'EXCUSED', null] as const
     const sessions: MonthlySummarySession[] = statuses.map((_, index) => ({
       id: `qa-completed-${index}`,
       class_id: 'qa-class',
@@ -247,7 +247,7 @@ describe('monthly summary', () => {
       ...statuses.map((status, index) => ({
         session_id: `qa-completed-${index}`,
         student_id: 'qa-active-student',
-        student_attendances: { status, homework_score: null },
+      student_attendances: { status, homework_score: null },
       })),
       { session_id: 'qa-scheduled', student_id: 'qa-active-student', student_attendances: { status: 'PRESENT', homework_score: null } },
       { session_id: 'qa-in-progress', student_id: 'qa-active-student', student_attendances: { status: 'PRESENT', homework_score: null } },
@@ -261,41 +261,15 @@ describe('monthly summary', () => {
 
     expect(summary.studentFees).toHaveLength(1)
     expect(summary.studentFees[0]).toMatchObject({
-      studentId: 'qa-active-student', collectionMode: 'POSTPAID', eligibleSessionCount: 4,
-      billableSessionCount: 4, totalSessionCount: 4, amountDue: 400, isProvisional: false,
+      studentId: 'qa-active-student', collectionMode: 'POSTPAID', eligibleSessionCount: 3,
+      billableSessionCount: 3, totalSessionCount: 5, amountDue: 300, isProvisional: false,
     })
     expect(summary.tuitionEstimates[0]).toMatchObject({
-      studentId: 'qa-active-student', eligibleSessionCount: 6, amount: 600, isProvisional: false,
+      studentId: 'qa-active-student', eligibleSessionCount: 5, amount: 500, isProvisional: false,
     })
   })
 
-  it('explains each service session included or excluded by tuition eligibility', () => {
-    const summary = buildMonthlySummary('2026-11', [
-      { id: 'qa-audit-included', class_id: 'qa-class', status: 'COMPLETED', scheduled_start_at: '2026-11-20T10:00:00+07:00' },
-      { id: 'qa-audit-no-roster', class_id: 'qa-class', status: 'COMPLETED', scheduled_start_at: '2026-11-22T10:00:00+07:00' },
-      { id: 'qa-audit-before-membership', class_id: 'qa-class', status: 'COMPLETED', scheduled_start_at: '2026-11-10T10:00:00+07:00' },
-      { id: 'qa-audit-scheduled', class_id: 'qa-class', status: 'SCHEDULED', scheduled_start_at: '2026-11-16T10:00:00+07:00' },
-      { id: 'qa-audit-cancelled', class_id: 'qa-class', status: 'CANCELLED', scheduled_start_at: '2026-11-24T10:00:00+07:00' },
-    ], [
-      { session_id: 'qa-audit-included', student_id: 'qa-student' },
-      { session_id: 'qa-audit-before-membership', student_id: 'qa-student' },
-      { session_id: 'qa-audit-scheduled', student_id: 'qa-student' },
-    ], [{
-      class_id: 'qa-class', student_id: 'qa-student', start_date: '2026-11-15', end_date: null, status: 'ACTIVE',
-      students: { id: 'qa-student', student_code: 'QA-S', full_name: 'QA An', status: 'ACTIVE' },
-    }], [], [], [], [], [], [{ id: 'qa-rate', class_id: 'qa-class', session_fee: 100 }], [], [], [], [], true)
-
-    expect(summary.studentFees[0]).toMatchObject({ eligibleSessionCount: 1, totalSessionCount: 3, amountDue: 100 })
-    expect(summary.tuitionAudit?.[0]?.sessions).toEqual(expect.arrayContaining([
-      expect.objectContaining({ sessionId: 'qa-audit-included', decision: 'SERVICE_INCLUDED', reason: 'ELIGIBLE' }),
-      expect.objectContaining({ sessionId: 'qa-audit-no-roster', decision: 'SERVICE_EXCLUDED', reason: 'NOT_IN_ROSTER' }),
-      expect.objectContaining({ sessionId: 'qa-audit-before-membership', decision: 'SERVICE_EXCLUDED', reason: 'MEMBERSHIP_NOT_EFFECTIVE' }),
-      expect.objectContaining({ sessionId: 'qa-audit-scheduled', decision: 'SERVICE_EXCLUDED', reason: 'SESSION_NOT_COMPLETED' }),
-      expect.objectContaining({ sessionId: 'qa-audit-cancelled', decision: 'SERVICE_EXCLUDED', reason: 'SESSION_CANCELLED' }),
-    ]))
-  })
-
-  it('calculates prepaid tuition from actual next-month roster, capped excused makeup, discount and VND rounding', () => {
+  it('calculates prepaid tuition with capped absence and excused credits, discount and VND rounding', () => {
     const memberships = [{
       class_id: 'qa-class', student_id: 'qa-student', start_date: '2026-11-01', end_date: '2026-12-31',
       status: 'ACTIVE' as const,
@@ -315,11 +289,13 @@ describe('monthly summary', () => {
     const nextSessions = [
       { id: 'qa-dec-1', class_id: 'qa-class', status: 'SCHEDULED' as const, scheduled_start_at: '2026-12-04T10:00:00+07:00' },
       { id: 'qa-dec-2', class_id: 'qa-class', status: 'COMPLETED' as const, scheduled_start_at: '2026-12-18T10:00:00+07:00' },
+      { id: 'qa-dec-3', class_id: 'qa-class', status: 'SCHEDULED' as const, scheduled_start_at: '2026-12-20T10:00:00+07:00' },
       { id: 'qa-dec-cancelled', class_id: 'qa-class', status: 'CANCELLED' as const, scheduled_start_at: '2026-12-25T10:00:00+07:00' },
     ]
     const nextRoster = [
       { session_id: 'qa-dec-1', student_id: 'qa-student' },
       { session_id: 'qa-dec-2', student_id: 'qa-student' },
+      { session_id: 'qa-dec-3', student_id: 'qa-student' },
       { session_id: 'qa-dec-cancelled', student_id: 'qa-student' },
     ]
     const args = [
@@ -328,22 +304,35 @@ describe('monthly summary', () => {
       [{ class_id: 'qa-class', student_id: 'qa-student', discount_percent: 50 }],
       nextSessions, nextRoster,
     ] as const
-    const provisional = buildMonthlySummary(...args, [{ class_id: 'qa-class', collection_mode: 'PREPAID', schedule_confirmed_at: null }], true)
+    const provisional = buildMonthlySummary(...args, [{ class_id: 'qa-class', collection_mode: 'PREPAID', schedule_confirmed_at: null }])
     expect(provisional.studentFees[0]).toMatchObject({
-      collectionMode: 'PREPAID', serviceMonthKey: '2026-12', eligibleSessionCount: 2,
-      makeupSessionCount: 1, billableSessionCount: 1, amountDue: 51, isProvisional: true, balance: null,
+      collectionMode: 'PREPAID', serviceMonthKey: '2026-12', eligibleSessionCount: 3,
+      makeupSessionCount: 2, billableSessionCount: 1, amountDue: 51, isProvisional: true, balance: null,
     })
     expect(provisional.tuitionDueTotal).toBe(0)
-    expect(provisional.tuitionClasses[0]).toMatchObject({ activeStudentCount: 1, sessionCount: 2, provisionalAmount: 51, amountDue: 0 })
-    expect(provisional.tuitionAudit?.[0]?.sessions).toEqual(expect.arrayContaining([
-      expect.objectContaining({ sessionId: 'qa-dec-1', purpose: 'SERVICE', decision: 'SERVICE_INCLUDED' }),
-      expect.objectContaining({ sessionId: 'qa-nov-excused', purpose: 'MAKEUP', decision: 'MAKEUP_APPLIED' }),
-    ]))
+    expect(provisional.tuitionClasses[0]).toMatchObject({ activeStudentCount: 1, sessionCount: 3, provisionalAmount: 51, amountDue: 0 })
 
     const confirmed = buildMonthlySummary(...args, [{ class_id: 'qa-class', collection_mode: 'PREPAID', schedule_confirmed_at: '2026-11-30T10:00:00Z' }])
     expect(confirmed.studentFees[0]?.isProvisional).toBe(false)
     expect(confirmed.tuitionDueTotal).toBe(51)
     expect(confirmed.tuitionClasses[0]?.amountDue).toBe(51)
+  })
+
+  it('applies attendance exclusions to legacy monthly-fee proration without changing its denominator', () => {
+    const summary = buildMonthlySummary('2026-10', [
+      { id: 'qa-oct-present', class_id: 'qa-class', status: 'COMPLETED', scheduled_start_at: '2026-10-05T10:00:00+07:00' },
+      { id: 'qa-oct-excused', class_id: 'qa-class', status: 'COMPLETED', scheduled_start_at: '2026-10-12T10:00:00+07:00' },
+      { id: 'qa-oct-scheduled', class_id: 'qa-class', status: 'SCHEDULED', scheduled_start_at: '2026-10-19T10:00:00+07:00' },
+    ], [
+      { session_id: 'qa-oct-present', student_id: 'qa-student', student_attendances: { status: 'PRESENT' } },
+      { session_id: 'qa-oct-excused', student_id: 'qa-student', student_attendances: { status: 'EXCUSED' } },
+      { session_id: 'qa-oct-scheduled', student_id: 'qa-student' },
+    ], [{
+      class_id: 'qa-class', student_id: 'qa-student', start_date: '2026-10-01', end_date: null, status: 'ACTIVE',
+      students: { id: 'qa-student', student_code: 'QA-S', full_name: 'QA Student', status: 'ACTIVE' },
+    }], [], [{ id: 'qa-monthly-rate', class_id: 'qa-class', student_id: 'qa-student', monthly_fee: 900000 }])
+
+    expect(summary.studentFees[0]).toMatchObject({ eligibleSessionCount: 2, totalSessionCount: 3, amountDue: 600000 })
   })
 
   it('caps leftover excused sessions to next-month scheduled sessions and does not predict recurring events', () => {

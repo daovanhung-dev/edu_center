@@ -148,38 +148,6 @@ export interface MonthlySummaryStudentFee {
   balance: number | null
 }
 
-export type MonthlyTuitionAuditSessionPurpose = 'SERVICE' | 'MAKEUP'
-export type MonthlyTuitionAuditDecision = 'SERVICE_INCLUDED' | 'SERVICE_EXCLUDED' | 'MAKEUP_APPLIED' | 'MAKEUP_EXCLUDED'
-export type MonthlyTuitionAuditReason =
-  | 'ELIGIBLE'
-  | 'SESSION_CANCELLED'
-  | 'SESSION_NOT_COMPLETED'
-  | 'NOT_IN_ROSTER'
-  | 'MEMBERSHIP_NOT_EFFECTIVE'
-  | 'ATTENDANCE_NOT_EXCUSED'
-  | 'MAKEUP_LIMIT_REACHED'
-
-export interface MonthlyTuitionAuditSession {
-  sessionId: string
-  scheduledStartAt: string
-  status: SessionStatus
-  attendanceStatus: AttendanceStatus | null
-  purpose: MonthlyTuitionAuditSessionPurpose
-  inRoster: boolean
-  membershipEffective: boolean
-  decision: MonthlyTuitionAuditDecision
-  reason: MonthlyTuitionAuditReason
-}
-
-export interface MonthlyTuitionAuditStudent extends MonthlySummaryStudentFee {
-  sessions: MonthlyTuitionAuditSession[]
-}
-
-export interface MonthlyTuitionAuditResult {
-  summary: MonthlySummary
-  students: MonthlyTuitionAuditStudent[]
-}
-
 export interface MonthlySummaryTuitionEstimate {
   billingModel: 'MONTHLY' | 'CLASS_SESSION'
   collectionMode: TuitionCollectionMode
@@ -288,7 +256,6 @@ export interface MonthlySummary {
   classTuitionRates: Array<{ id: string; classId: string; sessionFee: number }>
   tuitionClasses: MonthlySummaryTuitionClass[]
   studentFees: MonthlySummaryStudentFee[]
-  tuitionAudit?: MonthlyTuitionAuditStudent[]
   tuitionEstimates: MonthlySummaryTuitionEstimate[]
   staffPays: MonthlySummaryStaffPay[]
   staffSessions: MonthlySummaryStaffSession[]
@@ -424,7 +391,6 @@ export function buildMonthlySummary(
   tuitionNextSessions: readonly MonthlySummarySession[] = [],
   tuitionNextRosterRows: readonly MonthlySummaryRosterRow[] = [],
   tuitionSettings: readonly MonthlySummaryTuitionClassSetting[] = [],
-  includeTuitionAudit = false,
 ): MonthlySummary {
   const sessionCounts = emptyCounts(SESSION_STATUSES)
   const attendanceCounts = emptyCounts(ATTENDANCE_STATUSES)
@@ -619,92 +585,12 @@ export function buildMonthlySummary(
       const session = sessionByPeriodId.get(row.session_id)
       if (!session || session.class_id !== classId || session.status === 'CANCELLED') continue
       if (qualifyingStatus === 'COMPLETED' && session.status !== 'COMPLETED') continue
+      const attendanceStatus = attendanceBySessionStudent.get(`${session.id}:${studentId}`)?.status
+      if (attendanceStatus === 'ABSENT' || attendanceStatus === 'EXCUSED') continue
       const businessDate = getBusinessDateKey(session.scheduled_start_at)
       if (matchingMemberships.some((interval) => membershipIsEffective(interval, businessDate))) ids.add(session.id)
     }
     return ids
-  }
-  const buildServiceAuditRows = (
-    classId: string,
-    studentId: string,
-    periodSessions: readonly MonthlySummarySession[],
-    periodRoster: readonly MonthlySummaryRosterRow[],
-    qualifyingStatus: 'COMPLETED' | 'ANY_NOT_CANCELLED',
-  ): MonthlyTuitionAuditSession[] => {
-    const rosterSessionIds = new Set(periodRoster
-      .filter((row) => row.student_id === studentId)
-      .map((row) => row.session_id))
-    const matchingMemberships = membershipIntervals.get(`${classId}:${studentId}`) ?? []
-    return periodSessions
-      .filter((session) => session.class_id === classId)
-      .map((session) => {
-        const inRoster = rosterSessionIds.has(session.id)
-        const businessDate = getBusinessDateKey(session.scheduled_start_at)
-        const effective = matchingMemberships.some((interval) => membershipIsEffective(interval, businessDate))
-        let reason: MonthlyTuitionAuditReason = 'ELIGIBLE'
-        if (session.status === 'CANCELLED') reason = 'SESSION_CANCELLED'
-        else if (qualifyingStatus === 'COMPLETED' && session.status !== 'COMPLETED') reason = 'SESSION_NOT_COMPLETED'
-        else if (!inRoster) reason = 'NOT_IN_ROSTER'
-        else if (!effective) reason = 'MEMBERSHIP_NOT_EFFECTIVE'
-        return {
-          sessionId: session.id,
-          scheduledStartAt: session.scheduled_start_at,
-          status: session.status,
-          attendanceStatus: attendanceBySessionStudent.get(`${session.id}:${studentId}`)?.status ?? null,
-          purpose: 'SERVICE',
-          inRoster,
-          membershipEffective: effective,
-          decision: reason === 'ELIGIBLE' ? 'SERVICE_INCLUDED' : 'SERVICE_EXCLUDED',
-          reason,
-        }
-      })
-      .sort((left, right) => left.scheduledStartAt.localeCompare(right.scheduledStartAt) || left.sessionId.localeCompare(right.sessionId))
-  }
-  const buildMakeupAuditRows = (
-    classId: string,
-    studentId: string,
-    makeupLimit: number,
-  ): MonthlyTuitionAuditSession[] => {
-    const rosterSessionIds = new Set(rosterRows
-      .filter((row) => row.student_id === studentId)
-      .map((row) => row.session_id))
-    const matchingMemberships = membershipIntervals.get(`${classId}:${studentId}`) ?? []
-    const candidates = sessions
-      .filter((session) => session.class_id === classId)
-      .map((session) => {
-        const inRoster = rosterSessionIds.has(session.id)
-        const businessDate = getBusinessDateKey(session.scheduled_start_at)
-        const effective = matchingMemberships.some((interval) => membershipIsEffective(interval, businessDate))
-        const attendanceStatus = attendanceBySessionStudent.get(`${session.id}:${studentId}`)?.status ?? null
-        let reason: MonthlyTuitionAuditReason = 'ELIGIBLE'
-        if (session.status === 'CANCELLED') reason = 'SESSION_CANCELLED'
-        else if (session.status !== 'COMPLETED') reason = 'SESSION_NOT_COMPLETED'
-        else if (!inRoster) reason = 'NOT_IN_ROSTER'
-        else if (!effective) reason = 'MEMBERSHIP_NOT_EFFECTIVE'
-        else if (attendanceStatus !== 'EXCUSED') reason = 'ATTENDANCE_NOT_EXCUSED'
-        return {
-          sessionId: session.id,
-          scheduledStartAt: session.scheduled_start_at,
-          status: session.status,
-          attendanceStatus,
-          purpose: 'MAKEUP' as const,
-          inRoster,
-          membershipEffective: effective,
-          reason,
-        }
-      })
-      .sort((left, right) => left.scheduledStartAt.localeCompare(right.scheduledStartAt) || left.sessionId.localeCompare(right.sessionId))
-    let appliedCount = 0
-    return candidates.map((candidate) => {
-      if (candidate.reason !== 'ELIGIBLE') {
-        return { ...candidate, decision: 'MAKEUP_EXCLUDED' as const }
-      }
-      if (appliedCount < makeupLimit) {
-        appliedCount += 1
-        return { ...candidate, decision: 'MAKEUP_APPLIED' as const }
-      }
-      return { ...candidate, decision: 'MAKEUP_EXCLUDED' as const, reason: 'MAKEUP_LIMIT_REACHED' as const }
-    })
   }
   const eligibleCurrentSessions = usesClassSessionTuition
     ? sessions.filter((session) => session.status === 'COMPLETED')
@@ -722,7 +608,6 @@ export function buildMonthlySummary(
     usesClassSessionTuition ? (settingByClass.get(classId)?.collection_mode ?? 'POSTPAID') : 'POSTPAID',
   ] as const))
   const tuitionEstimates: MonthlySummaryTuitionEstimate[] = []
-  const tuitionAudit: MonthlyTuitionAuditStudent[] = []
   const studentFees = memberships
     .filter((membership) => activeStudentMembership(membership))
     .filter((membership, index, all) => all.findIndex((candidate) =>
@@ -763,7 +648,8 @@ export function buildMonthlySummary(
           if (row.student_id !== studentId || excusedSessionIds.has(row.session_id)) continue
           const session = sessionById.get(row.session_id)
           if (!session || session.class_id !== classId || session.status !== 'COMPLETED') continue
-          if (attendanceBySessionStudent.get(`${session.id}:${studentId}`)?.status !== 'EXCUSED') continue
+          const attendanceStatus = attendanceBySessionStudent.get(`${session.id}:${studentId}`)?.status
+          if (attendanceStatus !== 'ABSENT' && attendanceStatus !== 'EXCUSED') continue
           const businessDate = getBusinessDateKey(session.scheduled_start_at)
           if ((membershipIntervals.get(`${classId}:${studentId}`) ?? []).some((interval) => membershipIsEffective(interval, businessDate))) {
             excusedSessionIds.add(session.id)
@@ -850,18 +736,6 @@ export function buildMonthlySummary(
         amountDue,
         amountPaid,
         balance: amountDue === null || isProvisional ? null : Math.max(0, amountDue - amountPaid),
-      }
-      if (includeTuitionAudit) {
-        const serviceAuditSource = isPrepaid ? tuitionNextSessions : sessions
-        const serviceAuditRows = buildServiceAuditRows(
-          classId,
-          studentId,
-          serviceAuditSource,
-          serviceRoster,
-          sessionStatus,
-        )
-        const makeupAuditRows = isPrepaid ? buildMakeupAuditRows(classId, studentId, makeupSessionCount) : []
-        tuitionAudit.push({ ...monthlyFeeRow, sessions: [...serviceAuditRows, ...makeupAuditRows] })
       }
       return [{
         ...monthlyFeeRow,
@@ -988,8 +862,6 @@ export function buildMonthlySummary(
     classTuitionRates: summaryClassTuitionRates,
     tuitionClasses,
     studentFees,
-    ...(includeTuitionAudit ? { tuitionAudit: tuitionAudit.sort((left, right) =>
-      `${left.classCode ?? ''}:${left.studentName}`.localeCompare(`${right.classCode ?? ''}:${right.studentName}`, 'vi')) } : {}),
     tuitionEstimates,
     staffPays,
     staffSessions: staffSessions.sort((left, right) => left.scheduledStartAt.localeCompare(right.scheduledStartAt)

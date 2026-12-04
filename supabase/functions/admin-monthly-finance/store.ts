@@ -603,6 +603,12 @@ export function createMonthlyFinanceStore(sql: Sql = postgres(databaseUrl(), {
                     select 1 from public.session_students roster
                     where roster.session_id = s.id and roster.student_id = ${input.student_id!}::uuid
                   )
+                  and not exists (
+                    select 1 from public.student_attendances attendance
+                    where attendance.session_id = s.id
+                      and attendance.student_id = ${input.student_id!}::uuid
+                      and attendance.status in ('ABSENT', 'EXCUSED')
+                  )
                   and exists (
                     select 1 from public.class_memberships membership
                     where membership.class_id = ${rate.class_id}::uuid
@@ -612,11 +618,12 @@ export function createMonthlyFinanceStore(sql: Sql = postgres(databaseUrl(), {
                       and (membership.status = 'ACTIVE' or membership.end_date is not null)
                   )
               ), makeup as (
-                select count(distinct s.id)::numeric as excused_count
+                select count(distinct s.id)::numeric as non_billable_count
                 from public.sessions s
                 join public.session_students roster on roster.session_id = s.id and roster.student_id = ${input.student_id!}::uuid
                 join public.student_attendances attendance on attendance.session_id = s.id
-                  and attendance.student_id = roster.student_id and attendance.status = 'EXCUSED'
+                  and attendance.student_id = roster.student_id
+                  and attendance.status in ('ABSENT', 'EXCUSED')
                 where ${prepaid}::boolean
                   and s.class_id = ${rate.class_id}::uuid
                   and s.status = 'COMPLETED'
@@ -639,7 +646,7 @@ export function createMonthlyFinanceStore(sql: Sql = postgres(databaseUrl(), {
                   and student_id = ${input.student_id!}::uuid and archived_at is null
               )
               select round(${Number(rate.session_fee)}::numeric
-                * greatest(0, counts.eligible - least(counts.eligible, makeup.excused_count))
+                * greatest(0, counts.eligible - least(counts.eligible, makeup.non_billable_count))
                 * (100 - ${discountPercent}) / 100)::bigint as amount_due,
                 paid.amount_paid
               from counts cross join makeup cross join paid
@@ -663,6 +670,14 @@ export function createMonthlyFinanceStore(sql: Sql = postgres(databaseUrl(), {
               ), counts as (
                 select count(*)::numeric as total,
                   count(*) filter (where exists (
+                    select 1 from public.session_students roster
+                    where roster.session_id = month_sessions.id and roster.student_id = ${rate.student_id!}::uuid
+                  ) and not exists (
+                    select 1 from public.student_attendances attendance
+                    where attendance.session_id = month_sessions.id
+                      and attendance.student_id = ${rate.student_id!}::uuid
+                      and attendance.status in ('ABSENT', 'EXCUSED')
+                  ) and exists (
                     select 1 from public.class_memberships membership
                     where membership.class_id = ${rate.class_id}::uuid
                       and membership.student_id = ${rate.student_id!}::uuid
