@@ -4,6 +4,7 @@ import { onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import AppIcon from '@/app/components/AppIcon.vue'
 import AppPageHeader from '@/app/components/AppPageHeader.vue'
 import AppState from '@/app/components/AppState.vue'
+import MonthlyTuitionAuditModal from '@/modules/admin/components/MonthlyTuitionAuditModal.vue'
 import {
   archiveMonthlyFinanceEntry,
   copyPreviousMonthlyFinanceRates,
@@ -15,9 +16,9 @@ import {
   type MonthlyFinanceBatchInput,
   type MonthlyFinancePaymentMethod,
 } from '@/services/commands'
-import { getMonthlyFinanceSummary, getMonthlyLearningSummary, getMonthlySummary } from '@/services/data-queries'
+import { getMonthlyFinanceSummary, getMonthlyLearningSummary, getMonthlySummary, getMonthlyTuitionAudit } from '@/services/data-queries'
 import type { AttendanceStatus, SessionStatus } from '@/shared/types/domain'
-import type { MonthlyFinanceEntry, MonthlySummary, MonthlySummaryPerformance, MonthlySummaryStaffPay, MonthlySummaryStudentFee } from '@/shared/utils/monthly-summary'
+import type { MonthlyFinanceEntry, MonthlySummary, MonthlySummaryPerformance, MonthlySummaryStaffPay, MonthlySummaryStudentFee, MonthlyTuitionAuditResult } from '@/shared/utils/monthly-summary'
 import { downloadMonthlySummaryWorkbook } from '@/modules/admin/utils/monthly-summary-export'
 import { downloadMonthlyStaffPayPng, downloadMonthlyStaffPayWorkbook, type MonthlyStaffPayView } from '@/modules/admin/utils/monthly-staff-pay-export'
 import { groupMonthlyStaffCalendar, groupMonthlyStaffPays } from '@/modules/admin/utils/monthly-staff-pay'
@@ -81,6 +82,10 @@ const selectedMonth = ref(monthFromRoute(route.query.month) ?? getBusinessDateKe
 const summary = ref<MonthlySummary | null>(null)
 const loading = ref(false)
 const exportBusy = ref(false)
+const tuitionAuditBusy = ref(false)
+const tuitionAuditOpen = ref(false)
+const tuitionAuditError = ref('')
+const tuitionAuditResult = ref<MonthlyTuitionAuditResult | null>(null)
 const staffWorkbookBusy = ref(false)
 const staffPngBusy = ref(false)
 const staffPayView = ref<MonthlyStaffPayView>('calendar')
@@ -89,7 +94,7 @@ const errorMessage = ref('')
 const actionMessage = ref('')
 const actionError = ref(false)
 const actionBusy = ref(false)
-const reportBusy = computed(() => actionBusy.value || exportBusy.value || staffWorkbookBusy.value || staffPngBusy.value)
+const reportBusy = computed(() => actionBusy.value || exportBusy.value || staffWorkbookBusy.value || staffPngBusy.value || tuitionAuditBusy.value)
 const paymentDate = ref(defaultDateForMonth(selectedMonth.value))
 const paymentMethod = ref<MonthlyFinancePaymentMethod>('CASH')
 const studentRateDrafts = reactive<Record<string, string>>({})
@@ -446,6 +451,32 @@ const monthInput = computed({
 async function refreshSummary() {
   if (!confirmPendingDrafts('làm mới dữ liệu')) return
   await load()
+}
+
+async function refreshTuitionAudit() {
+  const monthKey = selectedMonth.value
+  tuitionAuditBusy.value = true
+  tuitionAuditError.value = ''
+  try {
+    const result = await getMonthlyTuitionAudit(monthKey)
+    if (monthKey !== selectedMonth.value) return
+    summary.value = result.summary
+    syncDrafts(result.summary)
+    tuitionAuditResult.value = result
+  } catch (error) {
+    tuitionAuditError.value = normalizeAppError(error, 'Không tải được dữ liệu đối soát học phí. Vui lòng thử lại.').message
+  } finally {
+    tuitionAuditBusy.value = false
+  }
+}
+
+async function runTuitionAudit() {
+  if (loading.value || reportBusy.value) return
+  if (!confirmPendingDrafts('đối soát học phí')) return
+  if (hasPendingBatchDrafts.value && summary.value) syncDrafts(summary.value)
+  tuitionAuditResult.value = null
+  tuitionAuditOpen.value = true
+  await refreshTuitionAudit()
 }
 
 function screenDestination(path: string) {
@@ -1147,7 +1178,10 @@ onBeforeUnmount(() => { requestVersion += 1 })
       <section v-if="screen === 'finance-tuition'" class="monthly-summary-panel" aria-labelledby="monthly-summary-tuition-title">
         <div class="monthly-summary-section-heading">
           <div><p class="monthly-summary-eyebrow">Học phí</p><h2 id="monthly-summary-tuition-title">{{ usesClassSessionTuition ? 'Phải thu theo lớp' : 'Phải thu theo học sinh' }}</h2></div>
-          <button class="btn btn-outline-primary" type="button" :disabled="reportBusy" @click="copyRates"><AppIcon name="refresh" :size="15" /> Sao chép mức tháng trước</button>
+          <div class="monthly-summary-section-actions">
+            <button class="btn btn-primary" type="button" aria-label="Đối soát học phí" :disabled="loading || reportBusy" :aria-busy="tuitionAuditBusy" @click="runTuitionAudit"><AppIcon name="refresh" :size="15" /> Đối soát học phí</button>
+            <button class="btn btn-outline-primary" type="button" :disabled="reportBusy" @click="copyRates"><AppIcon name="refresh" :size="15" /> Sao chép mức tháng trước</button>
+          </div>
         </div>
         <p v-if="usesClassSessionTuition" class="monthly-summary-footnote monthly-summary-footnote--top">Thu sau chỉ tính buổi đã hoàn tất có học sinh trong roster và membership hiệu lực; trạng thái điểm danh không đổi phí. Thu trước dựa trên buổi đã lập cho tháng kế tiếp, lấy buổi có phép trong tháng thu để bù và cần chốt lịch trước khi thu.</p>
         <p v-else class="monthly-summary-footnote monthly-summary-footnote--top">Nhập mức tháng theo từng học sinh. Chỉ tính buổi không bị hủy có học sinh trong roster khi membership còn hiệu lực; điểm danh không ảnh hưởng số buổi phân bổ.</p>
@@ -1279,6 +1313,14 @@ onBeforeUnmount(() => { requestVersion += 1 })
     </template>
     <AppState v-else kind="empty" title="Chọn tháng tổng kết" message="Chọn tháng để xem hoạt động, học tập và tài chính của trung tâm." />
   </section>
+  <MonthlyTuitionAuditModal
+    v-model="tuitionAuditOpen"
+    :busy="tuitionAuditBusy"
+    :error-message="tuitionAuditError"
+    :result="tuitionAuditResult"
+    :month-key="selectedMonth"
+    @retry="refreshTuitionAudit"
+  />
 </template>
 
 <style scoped>
@@ -1295,6 +1337,7 @@ onBeforeUnmount(() => { requestVersion += 1 })
 .monthly-summary-session-card, .monthly-summary-panel { min-width: 0; border: 1px solid var(--color-border); border-radius: 18px; padding: 22px; background: #fff; box-shadow: 0 8px 24px rgb(35 60 59 / 4%); }
 .monthly-summary-section { display: grid; gap: 14px; }
 .monthly-summary-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
+.monthly-summary-section-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .monthly-summary-section-heading h2, .monthly-summary-panel h2 { margin: 0; font-size: 1.1rem; letter-spacing: -.02em; }
 .monthly-summary-eyebrow { margin: 0 0 5px; color: var(--color-primary); font-size: 11px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
 .monthly-summary-section-note { color: var(--color-text-secondary); font-size: 12px; }
@@ -1452,7 +1495,7 @@ onBeforeUnmount(() => { requestVersion += 1 })
 @media (max-width: 767.98px) {
   .monthly-summary-page { gap: 13px; }.monthly-summary-controls { width: 100%; }.monthly-summary-controls__input { min-width: 0; flex: 1; }.monthly-summary-controls__refresh { padding-inline: 10px; }.monthly-summary-controls__export { flex: 1; }
   .monthly-summary-session-card, .monthly-summary-panel { border-radius: 15px; padding: 16px; }.monthly-summary-status-grid { gap: 8px; }.monthly-summary-status { grid-template-columns: auto 1fr auto; gap: 6px; padding: 11px 9px; }.monthly-summary-status__label { font-size: 11px; }
-  .monthly-summary-section-heading { align-items: flex-start; }.monthly-summary-section-heading > .btn { white-space: nowrap; font-size: 11px; }.monthly-summary-class-tuition-controls { grid-template-columns: 1fr; }.monthly-summary-tuition-class__summary { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 12px; }.monthly-summary-tuition-class__amount { grid-column: 1; grid-row: 2; }.monthly-summary-tuition-class__chevron { grid-column: 2; grid-row: 1 / span 2; }.monthly-summary-prepaid-status { align-items: flex-start; flex-direction: column; }
+  .monthly-summary-section-heading { align-items: flex-start; flex-direction: column; }.monthly-summary-section-actions { width: 100%; justify-content: flex-start; }.monthly-summary-section-actions .btn { flex: 1; white-space: nowrap; font-size: 11px; }.monthly-summary-class-tuition-controls { grid-template-columns: 1fr; }.monthly-summary-tuition-class__summary { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 12px; }.monthly-summary-tuition-class__amount { grid-column: 1; grid-row: 2; }.monthly-summary-tuition-class__chevron { grid-column: 2; grid-row: 1 / span 2; }.monthly-summary-prepaid-status { align-items: flex-start; flex-direction: column; }
   .monthly-summary-navigation { grid-template-columns: 1fr; gap: 10px; }.monthly-summary-navigation__group { max-width: none; }
   .monthly-summary-staff-exports { width: 100%; justify-content: flex-start; }.monthly-summary-staff-exports .btn { flex: 1; }.monthly-summary-staff-person__summary { grid-template-columns: 1fr 1fr; gap: 10px; }.monthly-summary-staff-person__name { grid-column: 1 / -1; }.monthly-summary-staff-person__toggle { justify-self: end; }
   .monthly-summary-student-filters { grid-template-columns: 1fr; }.monthly-summary-cash-grid, .monthly-summary-cash-grid--three, .monthly-summary-cash-grid--five { grid-template-columns: repeat(2, minmax(0, 1fr)); }.monthly-summary-entry-form__grid { grid-template-columns: 1fr 1fr; }.monthly-summary-entry-form__description { grid-column: span 2; }

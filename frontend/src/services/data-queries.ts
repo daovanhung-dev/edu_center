@@ -13,6 +13,7 @@ import type {
   MonthlySummaryStaffRate,
   MonthlySummaryStudentRate,
   MonthlySummaryStudentTuitionDiscount,
+  MonthlyTuitionAuditResult,
   MonthlySummaryTuitionClassSetting,
 } from '@/shared/utils/monthly-summary'
 
@@ -522,12 +523,13 @@ function buildFinanceSummary(
   finance: MonthlyFinanceSource,
   tuitionNextSessions: MonthlySummarySession[] = [],
   tuitionNextRosterRows: MonthlySummaryRosterRow[] = [],
+  includeTuitionAudit = false,
 ): MonthlySummary {
   return buildMonthlySummary(
     monthKey, source.sessions, rosterRows, source.memberships, finance.staffAssignments, finance.studentRates,
     finance.staffRates, finance.paymentEntries, finance.monthEntries, finance.classTuitionRates,
     finance.studentTuitionDiscounts,
-    tuitionNextSessions, tuitionNextRosterRows, finance.tuitionSettings,
+    tuitionNextSessions, tuitionNextRosterRows, finance.tuitionSettings, includeTuitionAudit,
   )
 }
 
@@ -537,13 +539,22 @@ export async function getMonthlyLearningSummary(monthKey: string): Promise<Month
   return buildMonthlySummary(monthKey, source.sessions, rosterRows, source.memberships)
 }
 
-export async function getMonthlyFinanceSummary(monthKey: string): Promise<MonthlySummary> {
+async function loadMonthlyFinanceSummary(monthKey: string, includeTuitionAudit: boolean): Promise<MonthlySummary> {
   const source = await loadMonthlyActivity(monthKey)
   const [rosterRows, finance, tuitionNextSessions] = await Promise.all([
     loadMonthlyRoster(source.sessions), loadMonthlyFinance(source), loadTuitionNextMonthSessions(monthKey),
   ])
   const tuitionNextRosterRows = await loadMonthlyRoster(tuitionNextSessions, false)
-  return buildFinanceSummary(monthKey, source, rosterRows, finance, tuitionNextSessions, tuitionNextRosterRows)
+  return buildFinanceSummary(monthKey, source, rosterRows, finance, tuitionNextSessions, tuitionNextRosterRows, includeTuitionAudit)
+}
+
+export async function getMonthlyFinanceSummary(monthKey: string): Promise<MonthlySummary> {
+  return loadMonthlyFinanceSummary(monthKey, false)
+}
+
+export async function getMonthlyTuitionAudit(monthKey: string): Promise<MonthlyTuitionAuditResult> {
+  const summary = await loadMonthlyFinanceSummary(monthKey, true)
+  return { summary, students: summary.tuitionAudit ?? [] }
 }
 
 export async function getMonthlySummary(monthKey: string): Promise<MonthlySummary> {

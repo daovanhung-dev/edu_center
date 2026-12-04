@@ -96,6 +96,7 @@
 | frontend/src/modules/admin/components/bulk-password-reset.types.ts | Frontend / Admin | TypeScript | Kiểu input/kết quả cho luồng reset mật khẩu hàng loạt. |
 | frontend/src/modules/admin/components/BulkPasswordResetModal.vue | Frontend / Admin | Vue SFC | Giao diện xác nhận và thu thập lựa chọn reset mật khẩu hàng loạt. |
 | frontend/src/modules/admin/components/CompletedSessionAttendanceEditor.vue | Frontend / Admin | Vue SFC | Component luồng Admin: Completed Session Attendance Editor. |
+| frontend/src/modules/admin/components/MonthlyTuitionAuditModal.vue | Frontend / Admin | Vue SFC | Component luồng Admin: Monthly Tuition Audit Modal. |
 | frontend/src/modules/admin/components/RoomRentalModal.vue | Frontend / Admin | Vue SFC | Component luồng Admin: Room Rental Modal. |
 | frontend/src/modules/admin/components/StudentQuickEnrollmentModal.test.ts | Frontend / Admin | TypeScript | Test hồi quy cho Student Quick Enrollment Modal trong cùng thư mục; xem file source cạnh bên để biết phạm vi chính xác. |
 | frontend/src/modules/admin/components/StudentQuickEnrollmentModal.vue | Frontend / Admin | Vue SFC | Component luồng Admin: Student Quick Enrollment Modal. |
@@ -419,4 +420,4 @@
 | supabase/tests/student_future_session_roster_sync.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra student future session roster sync bằng fixture database cô lập. |
 | supabase/tests/timesheet_workflow.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra timesheet workflow bằng fixture database cô lập. |
 
-Tổng: 412 đường dẫn có trong inventory.
+Tổng: 413 đường dẫn có trong inventory.
