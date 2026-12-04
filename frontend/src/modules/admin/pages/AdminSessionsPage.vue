@@ -54,6 +54,7 @@ import {
   getMySessions,
   getRoomRentals,
   getSessionAttendanceSummaries,
+  getSessionRosterProtection,
   getSessionStudents,
   getSessionsForMonth,
   getStaff,
@@ -395,8 +396,7 @@ const rosterSyncDelta = computed(() => {
   const removedSnapshots = staleRows.filter((row) => {
     const snapshot = row.assessment_snapshot
     return Boolean(snapshot && Object.keys(snapshot).length)
-      || (row.monthly_fee_snapshot !== null && row.monthly_fee_snapshot !== undefined)
-      || (row.session_unit_value !== null && row.session_unit_value !== undefined)
+      || row.has_financial_snapshot === true
   }).length
   return { additions, removals: staleRows.length, removedAttendances, removedSnapshots }
 })
@@ -404,9 +404,7 @@ const rosterSyncDelta = computed(() => {
 function sessionStudentHasHistory(row: any) {
   const snapshot = row.assessment_snapshot
   const hasAssessment = snapshot && typeof snapshot === 'object' && Object.keys(snapshot).length > 0
-  const hasFinanceSnapshot = (row.monthly_fee_snapshot !== null && row.monthly_fee_snapshot !== undefined)
-    || (row.session_unit_value !== null && row.session_unit_value !== undefined)
-  return Boolean(attendanceRecordForStudent(row) || hasAssessment || hasFinanceSnapshot)
+  return Boolean(attendanceRecordForStudent(row) || hasAssessment || row.has_financial_snapshot === true)
 }
 
 function attendanceRecordForStudent(row: { student_attendances?: unknown } | null | undefined): Record<string, unknown> | null {
@@ -1383,13 +1381,46 @@ async function loadSessionRosterCandidates(session: SessionRow, force = false) {
   sessionRosterCandidateSessionId.value = session.id
 }
 
+async function loadSessionRosterProtection(session: SessionRow) {
+  const studentIds = students.value.map((row) => row.student_id)
+  const result = await getSessionRosterProtection(session.id, studentIds)
+  if (selected.value?.id !== session.id) return
+
+  const protectionByStudent = new Map<string, boolean>()
+  for (const row of result.students) {
+    if (
+      typeof row.student_id !== 'string' ||
+      typeof row.has_financial_snapshot !== 'boolean' ||
+      protectionByStudent.has(row.student_id)
+    ) {
+      throw new Error('SESSION_ROSTER_PROTECTION_INVALID')
+    }
+    protectionByStudent.set(row.student_id, row.has_financial_snapshot)
+  }
+  if (
+    result.session_id !== session.id ||
+    protectionByStudent.size !== studentIds.length ||
+    studentIds.some((studentId) => !protectionByStudent.has(studentId))
+  ) {
+    throw new Error('SESSION_ROSTER_PROTECTION_INCOMPLETE')
+  }
+
+  students.value = students.value.map((row) => ({
+    ...row,
+    has_financial_snapshot: protectionByStudent.get(row.student_id) === true,
+  }))
+}
+
 async function openRosterEditor() {
   if (!selected.value || !isRosterEditableNow(selected.value)) return
   const session = selected.value
   rosterEditorLoading.value = true
   rosterEditorError.value = ''
   try {
-    await loadSessionRosterCandidates(session, true)
+    await Promise.all([
+      loadSessionRosterCandidates(session, true),
+      loadSessionRosterProtection(session),
+    ])
     if (selected.value?.id !== session.id) return
     if (!isRosterEditableNow(session)) {
       toast.error(userErrorMessage(new Error('SESSION_ROSTER_CHANGE_NOT_ALLOWED')))
@@ -1446,8 +1477,12 @@ async function prepareSessionRosterSync() {
   if (!session || !isRosterEditableNow(session)) return
   if (blockRosterSaveWithPendingLearningEdits()) return
   rosterEditorError.value = ''
+  rosterEditorLoading.value = true
   try {
-    await loadSessionRosterCandidates(session, true)
+    await Promise.all([
+      loadSessionRosterCandidates(session, true),
+      loadSessionRosterProtection(session),
+    ])
     if (selected.value?.id !== session.id) return
     if (!isRosterEditableNow(session)) {
       toast.error(userErrorMessage(new Error('SESSION_ROSTER_CHANGE_NOT_ALLOWED')))
@@ -1465,7 +1500,9 @@ async function prepareSessionRosterSync() {
     deleteError.value = ''
     confirmOpen.value = true
   } catch (error) {
-    errorMessage.value = userErrorMessage(error, 'Không thể tải thành viên có hiệu lực của lớp trong ngày này.')
+    rosterEditorError.value = userErrorMessage(error, 'Không thể đọc trạng thái bảo vệ dữ liệu của roster. Chưa mở xác nhận đồng bộ.')
+  } finally {
+    rosterEditorLoading.value = false
   }
 }
 

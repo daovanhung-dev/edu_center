@@ -63,7 +63,7 @@ vi.mock('./supabase', () => ({
 
 vi.mock('./edge-functions', () => ({ invokeFunction: mockState.invokeFunction }))
 
-import { getClassActiveRosterSize, getClassRosterForExport, getMonthlyFinanceSummary, getMonthlyLearningSummary, getMonthlySummary, getMyAttendance, getMySessions, getMyTimesheets, getParentFeedbackDetail, getParentFeedbackList, getSessionsForMonth, getSessionAttendanceSummaries, getSessionStudents, getStudentCurrentClasses, getStudentHistory, getStudentIntakeDuplicateIdentities, getStudentsCurrentClassSummaries, getTimesheets } from './data-queries'
+import { getClassActiveRosterSize, getClassRosterForExport, getMonthlyFinanceSummary, getMonthlyLearningSummary, getMonthlySummary, getMyAttendance, getMySessions, getMyTimesheets, getParentFeedbackDetail, getParentFeedbackList, getSessionRosterProtection, getSessionsForMonth, getSessionAttendanceSummaries, getSessionStudents, getStudentCurrentClasses, getStudentHistory, getStudentIntakeDuplicateIdentities, getStudentsCurrentClassSummaries, getTimesheets } from './data-queries'
 
 const assignedStaffRelation = 'staff!session_staff_staff_id_fkey('
 
@@ -383,8 +383,26 @@ describe('session attendance PostgREST relation', () => {
     expect(rows.map((row) => row.attendance_relation_shape)).toEqual(['object', 'array', 'empty', 'empty'])
     expect(mockState.calls).toContainEqual({ table: 'session_students', method: 'eq', args: ['session_id', 'qa-session'] })
     const rosterSelection = mockState.selections.find((selection) => selection.table === 'session_students')
-    expect(rosterSelection?.columns).toContain('monthly_fee_snapshot')
-    expect(rosterSelection?.columns).toContain('session_unit_value')
+    expect(rosterSelection?.columns).toContain('assessment_snapshot')
+    expect(rosterSelection?.columns).not.toContain('monthly_fee_snapshot')
+    expect(rosterSelection?.columns).not.toContain('session_unit_value')
+  })
+
+  it('loads financial snapshot presence through the roster Edge Function without requesting values', async () => {
+    mockState.invokeFunction.mockResolvedValue({
+      session_id: 'qa-session',
+      students: [{ student_id: 'qa-student-1', has_financial_snapshot: true }],
+    })
+
+    await expect(getSessionRosterProtection('qa-session', ['qa-student-1'])).resolves.toEqual({
+      session_id: 'qa-session',
+      students: [{ student_id: 'qa-student-1', has_financial_snapshot: true }],
+    })
+    expect(mockState.invokeFunction).toHaveBeenCalledWith('admin-session-roster', {
+      operation: 'read_protection',
+      session_id: 'qa-session',
+      student_ids: ['qa-student-1'],
+    })
   })
 
   it('counts attendance rows when the one-to-one relation is an object, array, or null', async () => {

@@ -19,7 +19,7 @@ function request(body: unknown, method = "POST") {
 }
 
 function dependencies(options: { role?: string; status?: string } = {}) {
-  const calls = { auth: 0, store: 0, updates: 0, syncs: 0 };
+  const calls = { auth: 0, store: 0, updates: 0, syncs: 0, protectionReads: 0 };
   const store: SessionRosterStore = {
     updateSessionRoster: async (sessionId, studentIds) => {
       calls.updates += 1;
@@ -43,6 +43,16 @@ function dependencies(options: { role?: string; status?: string } = {}) {
         removed_attendances: 1,
         removed_snapshots: 2,
         student_count: 3,
+      };
+    },
+    readSessionRosterProtection: async (sessionId, studentIds) => {
+      calls.protectionReads += 1;
+      return {
+        session_id: sessionId,
+        students: studentIds.map((student_id) => ({
+          student_id,
+          has_financial_snapshot: student_id === QA_STUDENT,
+        })),
       };
     },
   };
@@ -103,6 +113,48 @@ Deno.test("routes manual roster edits through the same guarded transaction", asy
     calls.updates === 1 && calls.syncs === 0,
     "manual edit should call only the update store method",
   );
+});
+
+Deno.test("routes snapshot protection reads and returns only presence metadata", async () => {
+  const { calls, handler } = dependencies();
+  const response = await handler(request({
+    operation: "read_protection",
+    session_id: QA_SESSION,
+    student_ids: [QA_STUDENT],
+  }));
+  const body = await response.json();
+
+  assert(response.status === 200, "valid protection read should succeed");
+  assert(
+    body.data.session_id === QA_SESSION &&
+      body.data.students[0].has_financial_snapshot === true,
+    "protection read should return the requested snapshot presence flag",
+  );
+  assert(
+    !("monthly_fee_snapshot" in body.data.students[0]) &&
+      !("session_unit_value" in body.data.students[0]),
+    "protection read must not return snapshot values",
+  );
+  assert(
+    calls.protectionReads === 1 && calls.updates === 0 && calls.syncs === 0,
+    "read operation must not call a roster mutation",
+  );
+});
+
+Deno.test("rejects duplicate or malformed protection student ids before entering the store", async () => {
+  const { calls, handler } = dependencies();
+  const response = await handler(request({
+    operation: "read_protection",
+    session_id: QA_SESSION,
+    student_ids: [QA_STUDENT, QA_STUDENT],
+  }));
+  const body = await response.json();
+
+  assert(
+    response.status === 400 && body.error.code === "INVALID_INPUT",
+    "duplicate protection ids should be rejected",
+  );
+  assert(calls.store === 0, "invalid protection input must not construct the store");
 });
 
 Deno.test("rejects non-admin callers before constructing the store", async () => {

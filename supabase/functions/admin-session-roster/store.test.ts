@@ -69,6 +69,18 @@ function fakeDatabase(options: {
             query.startsWith("lock table public.class_memberships")
           ) return [];
           if (
+            query.startsWith(
+              "select id, status, scheduled_start_at > clock_timestamp() as is_future",
+            )
+          ) {
+            if (working.status === "MISSING") return [];
+            return [{
+              id: QA_SESSION,
+              status: working.status,
+              is_future: working.startsInFuture,
+            }];
+          }
+          if (
             query.startsWith("select id, class_id, status, scheduled_start_at")
           ) {
             if (working.status === "MISSING") return [];
@@ -102,6 +114,20 @@ function fakeDatabase(options: {
               "membership must be effective on the session date",
             );
             return working.eligibleIds.map((student_id) => ({ student_id }));
+          }
+          if (
+            query.includes("from public.session_students roster") &&
+            query.includes("as has_financial_snapshot")
+          ) {
+            const studentIds = values[1] as string[];
+            return working.roster
+              .filter((row) => studentIds.includes(row.student_id))
+              .sort((left, right) => left.student_id.localeCompare(right.student_id))
+              .map((row) => ({
+                student_id: row.student_id,
+                has_financial_snapshot: row.monthly_fee_snapshot !== null ||
+                  row.session_unit_value !== null,
+              }));
           }
           if (
             query.includes("from public.session_students roster") &&
@@ -248,6 +274,44 @@ Deno.test("is idempotent when the session already has the exact active membershi
   );
 });
 
+Deno.test("returns only financial snapshot presence for requested future roster students", async () => {
+  const fake = fakeDatabase({
+    roster: [
+      {
+        student_id: QA_STALE,
+        assessment_snapshot: {},
+        monthly_fee_snapshot: 50000,
+        session_unit_value: 10000,
+        has_attendance: false,
+      },
+      {
+        student_id: QA_ACTIVE,
+        assessment_snapshot: {},
+        monthly_fee_snapshot: null,
+        session_unit_value: null,
+        has_attendance: false,
+      },
+    ],
+  });
+  const result = await createSessionRosterStore(fake.database)
+    .readSessionRosterProtection(QA_SESSION, [QA_STALE, QA_ACTIVE], QA_ADMIN);
+
+  assert(result.session_id === QA_SESSION, "protection result should identify its session");
+  assert(
+    result.students.map((row) => row.has_financial_snapshot).join(",") ===
+      "false,true",
+    "rows should expose only whether a financial snapshot exists",
+  );
+  assert(
+    result.students.every((row) => !("monthly_fee_snapshot" in row) && !("session_unit_value" in row)),
+    "snapshot amounts must not be returned",
+  );
+  assert(
+    fake.state.roster.length === 2 && fake.state.audits.length === 0,
+    "a protection read must not mutate roster data or write an audit",
+  );
+});
+
 Deno.test("rejects a session that is no longer scheduled before changing any data", async () => {
   const fake = fakeDatabase({ status: "COMPLETED" });
   let code = "";
@@ -270,6 +334,39 @@ Deno.test("rejects a session that is no longer scheduled before changing any dat
   assert(
     fake.state.committed === 0 && fake.state.rolledBack === 1,
     "rejected changes must roll back",
+  );
+});
+
+Deno.test("rejects financial snapshot reads without class-management permission", async () => {
+  const fake = fakeDatabase({ classManage: false });
+  let code = "";
+  try {
+    await createSessionRosterStore(fake.database)
+      .readSessionRosterProtection(QA_SESSION, [QA_STALE], QA_ADMIN);
+  } catch (error) {
+    code = (error as { code?: string }).code ?? "";
+  }
+
+  assert(code === "FORBIDDEN", "class-management permission is required");
+  assert(
+    fake.state.roster.length === 1 && fake.state.rolledBack === 1,
+    "forbidden reads must not return snapshot metadata",
+  );
+});
+
+Deno.test("rejects financial snapshot reads outside the future scheduled window", async () => {
+  const fake = fakeDatabase({ status: "IN_PROGRESS" });
+  let code = "";
+  try {
+    await createSessionRosterStore(fake.database)
+      .readSessionRosterProtection(QA_SESSION, [QA_STALE], QA_ADMIN);
+  } catch (error) {
+    code = (error as { code?: string }).code ?? "";
+  }
+
+  assert(
+    code === "SESSION_ROSTER_CHANGE_NOT_ALLOWED",
+    "protection reads should be limited to future scheduled sessions",
   );
 });
 

@@ -1,6 +1,9 @@
 import postgres from "npm:postgres@3.4.7";
 import type { Sql, TransactionSql } from "npm:postgres@3.4.7";
-import type { SessionRosterMutationResult } from "./types.ts";
+import type {
+  SessionRosterMutationResult,
+  SessionRosterProtectionResult,
+} from "./types.ts";
 
 interface CodedError extends Error {
   code?: string;
@@ -24,8 +27,19 @@ interface FutureRow {
   can_change_roster: boolean;
 }
 
+interface ProtectionSessionRow {
+  id: string;
+  status: string;
+  is_future: boolean;
+}
+
 interface StudentIdRow {
   student_id: string;
+}
+
+interface RosterProtectionRow {
+  student_id: string;
+  has_financial_snapshot: boolean;
 }
 
 interface ExistingRosterRow {
@@ -358,6 +372,50 @@ async function applyRoster(
 
 export function createSessionRosterStore(database: Sql = createDatabase()) {
   return {
+    readSessionRosterProtection(
+      sessionId: string,
+      studentIds: string[],
+      actorUserId: string,
+    ): Promise<SessionRosterProtectionResult> {
+      return database.begin(async (tx) => {
+        await assertClassManage(tx, actorUserId);
+        const sessions = await tx<ProtectionSessionRow[]>`
+          select
+            id,
+            status,
+            scheduled_start_at > clock_timestamp() as is_future
+          from public.sessions
+          where id = ${sessionId}::uuid
+        `;
+        const session = sessions[0];
+        if (!session) throw codedError("SESSION_NOT_FOUND");
+        if (session.status !== "SCHEDULED" || !session.is_future) {
+          throw codedError("SESSION_ROSTER_CHANGE_NOT_ALLOWED");
+        }
+
+        const ids = [...new Set(studentIds)].sort();
+        if (ids.length !== studentIds.length) {
+          throw codedError("INVALID_INPUT");
+        }
+        if (!ids.length) return { session_id: sessionId, students: [] };
+
+        const rows = await tx<RosterProtectionRow[]>`
+          select
+            roster.student_id::text as student_id,
+            (roster.monthly_fee_snapshot is not null
+              or roster.session_unit_value is not null) as has_financial_snapshot
+          from public.session_students roster
+          where roster.session_id = ${sessionId}::uuid
+            and roster.student_id = any(${ids}::uuid[])
+          order by roster.student_id
+        `;
+        if (rows.length !== ids.length) {
+          throw codedError("STUDENT_NOT_IN_SESSION");
+        }
+        return { session_id: sessionId, students: rows };
+      });
+    },
+
     updateSessionRoster(
       sessionId: string,
       studentIds: string[],

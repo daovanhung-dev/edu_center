@@ -16,6 +16,7 @@ const mockState = vi.hoisted(() => ({
   getSessionsForMonth: vi.fn(),
   getRoomRentals: vi.fn(),
   getSessionAttendanceSummaries: vi.fn(),
+  getSessionRosterProtection: vi.fn(),
   getSessionStudents: vi.fn(),
   getClasses: vi.fn(),
   getStaff: vi.fn(),
@@ -64,6 +65,7 @@ vi.mock('@/services/data-queries', () => ({
   getSessionsForMonth: mockState.getSessionsForMonth,
   getRoomRentals: mockState.getRoomRentals,
   getSessionAttendanceSummaries: mockState.getSessionAttendanceSummaries,
+  getSessionRosterProtection: mockState.getSessionRosterProtection,
   getSessionStudents: mockState.getSessionStudents,
   getClasses: mockState.getClasses,
   getStaff: mockState.getStaff,
@@ -243,6 +245,10 @@ describe('AdminSessionsPage calendar', () => {
     mockState.getSessionsForMonth.mockReset().mockResolvedValue([])
     mockState.getRoomRentals.mockReset().mockResolvedValue([])
     mockState.getSessionAttendanceSummaries.mockReset().mockImplementation(async (sessionIds: string[]) => Object.fromEntries(sessionIds.map((id) => [id, { roster_count: 0, attendance_count: 0 }])))
+    mockState.getSessionRosterProtection.mockReset().mockImplementation(async (sessionId: string, studentIds: string[]) => ({
+      session_id: sessionId,
+      students: studentIds.map((student_id) => ({ student_id, has_financial_snapshot: false })),
+    }))
     mockState.getSessionStudents.mockReset().mockResolvedValue([])
     mockState.getClasses.mockReset().mockResolvedValue([
       { id: 'qa-class-1', code: 'QA-CODE-1', name: 'Lớp Toán QA', status: 'ACTIVE' },
@@ -798,6 +804,28 @@ describe('AdminSessionsPage calendar', () => {
     expect(findAllPageOrBody(wrapper, '.app-modal .modal-title').map((title) => title.text())).toContain('Lớp Toán QA')
     expect(pageAndBodyText(wrapper)).not.toContain('QA-CLASS-1')
     expect(findPageOrBody(wrapper, '.app-modal iframe').attributes('src')).toBe('https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ')
+  })
+
+  it('loads an in-progress session roster without requesting financial snapshot columns', async () => {
+    const session = { ...makeSession('qa-session-in-progress-detail', 'Lớp Chi tiết QA'), status: 'IN_PROGRESS' as const }
+    mockState.getMySessions.mockResolvedValue([session])
+    mockState.getSessionStudents.mockResolvedValue([{
+      id: 'qa-roster-detail',
+      student_id: 'qa-student-detail',
+      students: { full_name: 'QA Học sinh Chi tiết', student_code: 'QA-ST-DETAIL' },
+      assessment_snapshot: {},
+      student_attendances: [],
+      attendance_relation_shape: 'empty',
+    }])
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await wrapper.get('.calendar-event').trigger('click')
+    await flushPromises()
+
+    expect(pageAndBodyText(wrapper)).toContain('QA Học sinh Chi tiết')
+    expect(pageAndBodyText(wrapper)).not.toContain('Không thể tải chi tiết buổi học.')
+    expect(mockState.getSessionRosterProtection).not.toHaveBeenCalled()
   })
 
   it('filters to fully attended completed sessions and opens the full student details page', async () => {
@@ -1452,11 +1480,23 @@ describe('AdminSessionsPage calendar', () => {
       students: { full_name: 'QA Học sinh Cũ', student_code: 'QA-ST-OLD' },
       assessment_snapshot: { homework_score: 6 },
       student_attendances: [{ id: 'qa-attendance-stale', status: 'PRESENT' }],
-      monthly_fee_snapshot: 50000,
-      session_unit_value: 10000,
+    }
+    const staleFinanceOnlyStudent = {
+      id: 'qa-roster-stale-finance',
+      student_id: 'qa-student-stale-finance',
+      students: { full_name: 'QA Học sinh Snapshot', student_code: 'QA-ST-FINANCE' },
+      assessment_snapshot: {},
+      student_attendances: [],
     }
     mockState.getMySessions.mockResolvedValue([session])
-    mockState.getSessionStudents.mockResolvedValueOnce([staleStudent]).mockResolvedValueOnce([])
+    mockState.getSessionStudents.mockResolvedValueOnce([staleStudent, staleFinanceOnlyStudent]).mockResolvedValueOnce([])
+    mockState.getSessionRosterProtection.mockResolvedValueOnce({
+      session_id: session.id,
+      students: [
+        { student_id: staleStudent.student_id, has_financial_snapshot: false },
+        { student_id: staleFinanceOnlyStudent.student_id, has_financial_snapshot: true },
+      ],
+    })
     mockState.getClassMembershipsForSessionDate.mockResolvedValue([{
       id: 'qa-membership-current',
       class_id: 'qa-class-1',
@@ -1469,10 +1509,10 @@ describe('AdminSessionsPage calendar', () => {
     mockState.syncSessionStudentRoster.mockResolvedValue({
       session_id: session.id,
       added: 1,
-      removed: 1,
+      removed: 2,
       retained_with_history: 0,
       removed_attendances: 1,
-      removed_snapshots: 1,
+      removed_snapshots: 2,
       student_count: 1,
     })
     const wrapper = mountPage()
@@ -1485,13 +1525,76 @@ describe('AdminSessionsPage calendar', () => {
     await flushPromises()
 
     expect(pageAndBodyText(wrapper)).toContain('Attendance (1)')
-    expect(pageAndBodyText(wrapper)).toContain('snapshot học tập/học phí (1)')
+    expect(pageAndBodyText(wrapper)).toContain('snapshot học tập/học phí (2)')
     expect(mockState.syncSessionStudentRoster).not.toHaveBeenCalled()
     await clickButtonWithText(wrapper, 'Đồng bộ danh sách')
     await flushPromises()
 
     expect(mockState.syncSessionStudentRoster).toHaveBeenCalledWith(session.id)
-    expect(mockState.toastSuccess).toHaveBeenCalledWith('Đã đồng bộ: thêm 1, xóa 1; đã xóa 1 bản ghi điểm danh và 1 snapshot.')
+    expect(mockState.toastSuccess).toHaveBeenCalledWith('Đã đồng bộ: thêm 1, xóa 2; đã xóa 1 bản ghi điểm danh và 2 snapshot.')
+  })
+
+  it('uses only the financial snapshot presence flag to protect roster rows', async () => {
+    const futureDate = addCalendarDays(getBusinessDateKey(new Date()), 1)
+    const session = makeSession('qa-session-roster-finance-protection', 'Lớp Roster QA', '10:00', '12:00', futureDate)
+    mockState.getMySessions.mockResolvedValue([session])
+    mockState.getSessionStudents.mockResolvedValue([{
+      id: 'qa-roster-finance',
+      student_id: 'qa-student-finance',
+      students: { full_name: 'QA Học sinh Snapshot', student_code: 'QA-ST-FINANCE' },
+      assessment_snapshot: {},
+      student_attendances: [],
+      attendance_relation_shape: 'empty',
+    }])
+    mockState.getSessionRosterProtection.mockResolvedValueOnce({
+      session_id: session.id,
+      students: [{ student_id: 'qa-student-finance', has_financial_snapshot: true }],
+    })
+    mockState.getClassMembershipsForSessionDate.mockResolvedValue([{
+      id: 'qa-membership-finance',
+      class_id: 'qa-class-1',
+      student_id: 'qa-student-finance',
+      start_date: getBusinessDateKey(new Date()),
+      end_date: null,
+      status: 'ACTIVE',
+      students: { id: 'qa-student-finance', student_code: 'QA-ST-FINANCE', full_name: 'QA Học sinh Snapshot', status: 'ACTIVE' },
+    }])
+    const wrapper = mountPage()
+    await flushPromises()
+    await wrapper.get('.calendar-event').trigger('click')
+    await flushPromises()
+
+    await clickButtonWithText(wrapper, 'Sửa danh sách học sinh')
+    await flushPromises()
+
+    expect((getPageOrBody(wrapper, '#session-roster-student-qa-student-finance').element as HTMLInputElement).disabled).toBe(true)
+    expect(pageAndBodyText(wrapper)).toContain('Đã có dữ liệu, giữ nguyên')
+  })
+
+  it('does not open roster sync confirmation when protection metadata cannot be loaded', async () => {
+    const futureDate = addCalendarDays(getBusinessDateKey(new Date()), 1)
+    const session = makeSession('qa-session-roster-protection-error', 'Lớp Roster QA', '10:00', '12:00', futureDate)
+    mockState.getMySessions.mockResolvedValue([session])
+    mockState.getSessionStudents.mockResolvedValue([{
+      id: 'qa-roster-protection-error',
+      student_id: 'qa-student-protection-error',
+      students: { full_name: 'QA Học sinh Bảo vệ', student_code: 'QA-ST-PROTECTION' },
+      assessment_snapshot: {},
+      student_attendances: [],
+      attendance_relation_shape: 'empty',
+    }])
+    mockState.getSessionRosterProtection.mockRejectedValueOnce(new Error('QA protection metadata unavailable'))
+    const wrapper = mountPage()
+    await flushPromises()
+    await wrapper.get('.calendar-event').trigger('click')
+    await flushPromises()
+
+    await clickButtonWithText(wrapper, 'Đồng bộ học sinh theo lớp')
+    await flushPromises()
+
+    expect(findAllPageOrBody(wrapper, '.app-modal').some((modal) => modal.text().includes('Đồng bộ học sinh của buổi học?'))).toBe(false)
+    expect(pageAndBodyText(wrapper)).toContain('Không thể đọc trạng thái bảo vệ dữ liệu của roster. Chưa mở xác nhận đồng bộ.')
+    expect(mockState.syncSessionStudentRoster).not.toHaveBeenCalled()
   })
 
   it('prevents saving a roster after the scheduled start time has passed', async () => {

@@ -4,6 +4,7 @@ import type {
   SessionRosterCaller,
   SessionRosterInput,
   SessionRosterMutationResult,
+  SessionRosterProtectionResult,
 } from "./types.ts";
 
 export interface SessionRosterStore {
@@ -16,6 +17,11 @@ export interface SessionRosterStore {
     sessionId: string,
     actorUserId: string,
   ): Promise<SessionRosterMutationResult>;
+  readSessionRosterProtection(
+    sessionId: string,
+    studentIds: string[],
+    actorUserId: string,
+  ): Promise<SessionRosterProtectionResult>;
 }
 
 export interface SessionRosterDependencies {
@@ -49,6 +55,16 @@ function parseInput(value: unknown): SessionRosterInput | null {
 
   if (value.operation === "sync") {
     return { operation: "sync", session_id: value.session_id };
+  }
+  if (value.operation === "read_protection") {
+    const studentIds = parseStudentIds(value.student_ids);
+    return studentIds
+      ? {
+        operation: "read_protection",
+        session_id: value.session_id,
+        student_ids: studentIds,
+      }
+      : null;
   }
   if (value.operation === "update") {
     const studentIds = parseStudentIds(value.student_ids);
@@ -105,7 +121,13 @@ export function createSessionRosterHandler(
 
     try {
       const store = dependencies.getStore();
-      const result = input.operation === "sync"
+      const result = input.operation === "read_protection"
+        ? await store.readSessionRosterProtection(
+          input.session_id,
+          input.student_ids,
+          caller.user.id,
+        )
+        : input.operation === "sync"
         ? await store.syncSessionRoster(input.session_id, caller.user.id)
         : await store.updateSessionRoster(
           input.session_id,
@@ -115,7 +137,9 @@ export function createSessionRosterHandler(
       return ok(result);
     } catch (error) {
       return fromError(error, undefined, {
-        stage: input.operation === "sync"
+        stage: input.operation === "read_protection"
+          ? "session_roster_protection_read"
+          : input.operation === "sync"
           ? "session_roster_sync"
           : "session_roster_update",
         role: caller.profile.role,

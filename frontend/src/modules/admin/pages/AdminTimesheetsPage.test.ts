@@ -188,7 +188,7 @@ describe('AdminTimesheetsPage', () => {
 
   it('shows every status for a selected date and keeps approval actions only for pending rows', async () => {
     const today = getBusinessDateKey(new Date())
-    const approvedDate = `${today.slice(0, 7)}-04`
+    const approvedDate = `${today.slice(0, 7)}-${today.endsWith('-01') ? '02' : '01'}`
     qaTimesheets.splice(0, qaTimesheets.length,
       makeTimesheet('day-pending', 'PENDING', `${today}T09:00:00+07:00`),
       makeTimesheet('day-approved', 'APPROVED', `${today}T11:00:00+07:00`),

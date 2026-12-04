@@ -675,10 +675,22 @@ export function getSessionStudents(sessionId: string) {
       students: student ? { student_code: student.student_code, full_name: student.full_name } : null,
       student_attendances: attendance.filter((row) => row.student_id === item.student_id && row.session_id === sessionId),
       assessment_snapshot: item.assessment_snapshot || {},
-      monthly_fee_snapshot: item.monthly_fee_snapshot ?? null,
-      session_unit_value: item.session_unit_value ?? null,
     }
   }))
+}
+export function getSessionRosterProtection(sessionId: string, studentIds: string[]) {
+  const session = sessions.find((item) => item.id === sessionId)
+  if (!session) return Promise.reject(new Error('SESSION_NOT_FOUND'))
+  const roster = session.session_students || []
+  const studentsForSession = studentIds.map((student_id) => {
+    const row = roster.find((item: any) => item.student_id === student_id)
+    if (!row) throw new Error('STUDENT_NOT_IN_SESSION')
+    return {
+      student_id,
+      has_financial_snapshot: row.monthly_fee_snapshot != null || row.session_unit_value != null,
+    }
+  })
+  return query({ session_id: sessionId, students: studentsForSession })
 }
 export function getTimesheets() { return query(timesheets) }
 export function getParentFeedbackList(offset = 0, limit = 21) { return query(parentFeedback.slice(offset, offset + limit).map(({ feedback: _feedback, ...row }) => row)) }

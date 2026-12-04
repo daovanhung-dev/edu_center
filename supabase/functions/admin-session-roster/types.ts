@@ -14,9 +14,26 @@ export interface SyncSessionRosterInput {
   session_id: string;
 }
 
+export interface ReadSessionRosterProtectionInput {
+  operation: "read_protection";
+  session_id: string;
+  student_ids: string[];
+}
+
 export type SessionRosterInput =
   | UpdateSessionRosterInput
-  | SyncSessionRosterInput;
+  | SyncSessionRosterInput
+  | ReadSessionRosterProtectionInput;
+
+export interface SessionRosterProtectionRow {
+  student_id: string;
+  has_financial_snapshot: boolean;
+}
+
+export interface SessionRosterProtectionResult {
+  session_id: string;
+  students: SessionRosterProtectionRow[];
+}
 
 export interface SessionRosterMutationResult {
   session_id: string;
