@@ -21,7 +21,7 @@ function dependencies(options: {
   role?: string;
   status?: string;
 } = {}) {
-  const calls = { auth: 0, store: 0, reads: 0, assignments: 0, timesheets: 0 };
+  const calls = { auth: 0, store: 0, reads: 0, assignments: 0, timesheets: 0, decisions: 0 };
   const store: SessionTeachersStore = {
     readEligibility: async () => {
       calls.reads += 1;
@@ -45,6 +45,16 @@ function dependencies(options: {
         status: "COMPLETED",
         timesheets_approved: 1,
         teachers_not_eligible: 0,
+      };
+    },
+    updateTimesheetDecision: async (sessionId, staffId, eligible) => {
+      calls.decisions += 1;
+      return {
+        session_id: sessionId,
+        staff_id: staffId,
+        status: "COMPLETED",
+        eligible,
+        timesheet_status: eligible ? "APPROVED" : "REVOKED",
       };
     },
   };
@@ -91,6 +101,20 @@ Deno.test("replaces the completed-session timesheet caller with the same Edge Fu
 
   assert(response.status === 200 && body.data.timesheets_approved === 1, "timesheet decision should be returned");
   assert(calls.timesheets === 1 && calls.assignments === 0, "only timesheet operation should run");
+});
+
+Deno.test("updates one completed-session teacher decision without sending sibling decisions", async () => {
+  const { calls, handler } = dependencies();
+  const response = await handler(request({
+    operation: "update_timesheet_decision",
+    session_id: QA_SESSION,
+    staff_id: QA_TEACHER,
+    eligible: false,
+  }));
+  const body = await response.json();
+
+  assert(response.status === 200 && body.data.timesheet_status === "REVOKED", "single decision result should be returned");
+  assert(calls.decisions === 1 && calls.timesheets === 0 && calls.assignments === 0, "only the targeted decision operation should run");
 });
 
 Deno.test("serves eligibility only through the scoped read operation", async () => {

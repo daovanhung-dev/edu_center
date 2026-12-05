@@ -91,6 +91,12 @@ function fakeDatabase(options: {
           if (query.startsWith("select staff_id, timesheet_eligible from public.session_staff")) {
             return structuredClone(working.sessionStaff);
           }
+          if (query.startsWith("update public.session_staff") && query.includes("set timesheet_eligible")) {
+            const staffId = String(values[2]);
+            const assignment = working.sessionStaff.find((row) => row.staff_id === staffId);
+            if (assignment) assignment.timesheet_eligible = Boolean(values[0]);
+            return [];
+          }
           if (query.startsWith("select id, status from public.timesheets")) {
             const sessionId = String(values[0]);
             const staffId = String(values[1]);
@@ -111,6 +117,13 @@ function fakeDatabase(options: {
             if (working.timesheets.some((row) => row.staff_id === staffId)) return [];
             const id = `f0640000-0000-0000-0000-${String(499 + working.timesheets.length).padStart(12, "0")}`;
             working.timesheets.push({ id, staff_id: staffId, status: "PENDING", revoked_reason: null, rejection_reason: null });
+            return [{ id }];
+          }
+          if (query.startsWith("insert into public.timesheets(session_id, staff_id, status, approved_at, approved_by)")) {
+            const staffId = String(values[1]);
+            if (working.timesheets.some((row) => row.staff_id === staffId)) return [];
+            const id = `f0640000-0000-0000-0000-${String(599 + working.timesheets.length).padStart(12, "0")}`;
+            working.timesheets.push({ id, staff_id: staffId, status: "APPROVED", revoked_reason: null, rejection_reason: null });
             return [{ id }];
           }
           if (query.startsWith("update public.timesheets") && query.includes("set status = 'revoked'")) {
@@ -258,4 +271,46 @@ Deno.test("requires timesheet permission for legacy COMPLETED sessions without s
   assert(errorCode === "FORBIDDEN", "legacy completed sessions should still require timesheet approval permission");
   assert(fake.state.sessionStaff.some((row) => row.staff_id === QA_REMOVED), "denied correction should not write assignments");
   assert(fake.state.rolledBack === 1, "denied legacy correction should roll back");
+});
+
+Deno.test("changes only the selected assigned teacher and revokes approved pay with audit", async () => {
+  const fake = fakeDatabase();
+  const store = createSessionTeachersStore(fake.database);
+  const result = await store.updateTimesheetDecision(QA_SESSION, QA_REMOVED, false, QA_ADMIN);
+
+  assert(result.timesheet_status === "REVOKED" && result.eligible === false, "approved work should be revoked");
+  assert(fake.state.timesheets.find((row) => row.staff_id === QA_REMOVED)?.status === "REVOKED", "target timesheet should become revoked");
+  assert(fake.state.sessionStaff.find((row) => row.staff_id === QA_REMOVED)?.timesheet_eligible === false, "target assignment should become ineligible");
+  assert(fake.state.sessionStaff.find((row) => row.staff_id === QA_RETAINED)?.timesheet_eligible === false, "other teacher decision should remain unchanged");
+  assert(fake.state.timesheets.find((row) => row.staff_id === QA_ADDED)?.status === "PENDING", "other timesheet should remain unchanged");
+  assert(fake.state.audits.some((audit) => audit.action === "TIMESHEET_ADMIN_REVOKE"), "timesheet transition should be audited");
+  assert(fake.state.audits.some((audit) => audit.action === "SESSION_ADMIN_TIMESHEET_DECISION_UPDATE"), "assignment decision should be audited");
+  assert(fake.state.committed === 1 && fake.state.rolledBack === 0, "the decision should commit atomically");
+});
+
+Deno.test("creates an approved timesheet when adding a decision for a completed assigned teacher", async () => {
+  const fake = fakeDatabase();
+  const store = createSessionTeachersStore(fake.database);
+  const result = await store.updateTimesheetDecision(QA_SESSION, QA_RETAINED, true, QA_ADMIN);
+
+  assert(result.timesheet_status === "APPROVED", "eligible work without a timesheet should become approved");
+  assert(fake.state.sessionStaff.find((row) => row.staff_id === QA_RETAINED)?.timesheet_eligible === true, "target assignment should be marked eligible");
+  assert(fake.state.timesheets.some((row) => row.staff_id === QA_RETAINED && row.status === "APPROVED"), "approved timesheet should be created");
+  assert(fake.state.timesheets.find((row) => row.staff_id === QA_REMOVED)?.status === "APPROVED", "other teacher timesheet should remain unchanged");
+});
+
+Deno.test("rejects a single-decision update for a teacher no longer assigned to the session", async () => {
+  const fake = fakeDatabase();
+  const store = createSessionTeachersStore(fake.database);
+  let errorCode = "";
+
+  try {
+    await store.updateTimesheetDecision(QA_SESSION, QA_ADDED, true, QA_ADMIN);
+  } catch (error) {
+    errorCode = (error as { code?: string }).code ?? "";
+  }
+
+  assert(errorCode === "SESSION_TEACHER_NOT_ASSIGNED", "unassigned teacher should not receive timesheet edits");
+  assert(fake.state.timesheets.find((row) => row.staff_id === QA_ADDED)?.status === "PENDING", "unassigned timesheet should remain unchanged");
+  assert(fake.state.rolledBack === 1, "rejected changes should roll back");
 });

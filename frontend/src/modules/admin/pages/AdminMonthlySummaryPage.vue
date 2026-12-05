@@ -10,6 +10,7 @@ import {
   createMonthlyFinanceEntry,
   confirmMonthlyPrepaidSchedule,
   applyMonthlyFinanceBatch,
+  setCompletedSessionTimesheetDecision,
   updateMonthlyFinanceEntry,
   type MonthlyFinanceDirection,
   type MonthlyFinanceBatchInput,
@@ -17,7 +18,7 @@ import {
 } from '@/services/commands'
 import { getMonthlyFinanceSummary, getMonthlyLearningSummary, getMonthlySummary } from '@/services/data-queries'
 import type { AttendanceStatus, SessionStatus } from '@/shared/types/domain'
-import type { MonthlyFinanceEntry, MonthlySummary, MonthlySummaryPerformance, MonthlySummaryStaffPay, MonthlySummaryStudentFee } from '@/shared/utils/monthly-summary'
+import type { MonthlyFinanceEntry, MonthlySummary, MonthlySummaryPerformance, MonthlySummaryStaffPay, MonthlySummaryStaffSession, MonthlySummaryStudentFee } from '@/shared/utils/monthly-summary'
 import { downloadMonthlySummaryWorkbook } from '@/modules/admin/utils/monthly-summary-export'
 import { downloadMonthlyStaffPayPng, downloadMonthlyStaffPayWorkbook, type MonthlyStaffPayView } from '@/modules/admin/utils/monthly-staff-pay-export'
 import { groupMonthlyStaffCalendar, groupMonthlyStaffPays } from '@/modules/admin/utils/monthly-staff-pay'
@@ -85,6 +86,8 @@ const staffWorkbookBusy = ref(false)
 const staffPngBusy = ref(false)
 const staffPayView = ref<MonthlyStaffPayView>('calendar')
 const expandedStaffIds = ref<string[]>([])
+const editingStaffTimesheetKey = ref('')
+const staffTimesheetEligibleDraft = ref(true)
 const errorMessage = ref('')
 const actionMessage = ref('')
 const actionError = ref(false)
@@ -332,6 +335,70 @@ function toggleStaffBreakdown(staffId: string) {
     : [...expandedStaffIds.value, staffId]
 }
 
+function completedStaffSessions(person: { sessions: MonthlySummaryStaffSession[] }) {
+  return person.sessions.filter((session) => session.status === 'COMPLETED')
+}
+
+function staffSessionKey(session: MonthlySummaryStaffSession) {
+  return `${session.sessionId}:${session.staffId}`
+}
+
+function staffTimesheetStatusLabel(status: MonthlySummaryStaffSession['timesheetStatus']) {
+  if (status === 'APPROVED') return 'Đã duyệt · tính lương'
+  if (status === 'PENDING') return 'Chờ duyệt · chưa tính'
+  if (status === 'REJECTED') return 'Bị từ chối · chưa tính'
+  if (status === 'REVOKED') return 'Đã thu hồi · chưa tính'
+  return 'Chưa có chấm công · chưa tính'
+}
+
+function startEditingStaffTimesheet(session: MonthlySummaryStaffSession) {
+  editingStaffTimesheetKey.value = staffSessionKey(session)
+  staffTimesheetEligibleDraft.value = session.timesheetStatus === 'APPROVED'
+}
+
+function cancelEditingStaffTimesheet() {
+  editingStaffTimesheetKey.value = ''
+}
+
+async function saveStaffTimesheetDecision(
+  session: MonthlySummaryStaffSession,
+  eligible: boolean,
+  action: 'add' | 'edit' | 'remove',
+) {
+  if (!summary.value || session.status !== 'COMPLETED' || session.assignmentRole !== 'TEACHER' || reportBusy.value) return
+  const label = action === 'add'
+    ? session.timesheetStatus === null ? 'thêm chấm công và tính lương' : session.timesheetStatus === 'REVOKED' ? 'khôi phục chấm công và tính lương' : 'duyệt chấm công và tính lương'
+    : action === 'remove' ? 'xóa chấm công khỏi lương' : eligible ? 'tính công' : 'không tính công'
+  const fee = summary.value.staffPays.find((row) => row.classId === session.classId && row.staffId === session.staffId)?.sessionFee
+  const effect = eligible
+    ? fee === null || fee === undefined ? 'Buổi này chưa có mức lương, nên chưa thể cộng tiền phải trả.' : `Tiền phải trả tăng ${formatMoney(fee)}.`
+    : 'Tiền phải trả sẽ giảm theo buổi này.'
+  if (!window.confirm(`Xác nhận ${label} cho ${session.staffName} · ${session.className} ngày ${formatBusinessDate(getBusinessDateKey(session.scheduledStartAt))}? ${effect}`)) return
+
+  const monthKey = selectedMonth.value
+  actionBusy.value = true
+  actionMessage.value = ''
+  actionError.value = false
+  try {
+    await setCompletedSessionTimesheetDecision({ session_id: session.sessionId, staff_id: session.staffId, eligible })
+    editingStaffTimesheetKey.value = ''
+    const loaded = await load(monthKey)
+    if (!loaded || summary.value?.monthKey !== monthKey) {
+      actionMessage.value = 'Đã lưu quyết định chấm công nhưng chưa tải lại được lương. Hãy bấm Cập nhật lương.'
+      actionError.value = true
+      return
+    }
+    actionMessage.value = eligible
+      ? `Đã duyệt chấm công cho ${session.staffName}; lương tháng ${monthKey} đã được tính lại.`
+      : `Đã gỡ chấm công tính lương của ${session.staffName}; lịch sử chấm công được giữ lại.`
+  } catch (error) {
+    actionMessage.value = normalizeAppError(error, 'Không cập nhật được chấm công. Vui lòng tải lại lương rồi thử lại.').message
+    actionError.value = true
+  } finally {
+    actionBusy.value = false
+  }
+}
+
 function moneyDraft(value: string | number | undefined): number | null {
   if (typeof value === 'number') return Number.isSafeInteger(value) && value >= 0 ? value : null
   if (value === undefined) return null
@@ -460,6 +527,20 @@ async function updateTuitionSummary() {
   ), 0)
   actionMessage.value = `Đã cập nhật học phí tháng ${monthKey}: ${studentCount} lượt học sinh, ${billableSessionCount} lượt buổi tính phí.`
   actionError.value = false
+}
+
+async function updateStaffPaySummary() {
+  if (loading.value || reportBusy.value) return
+  if (!confirmPendingDrafts('cập nhật lương')) return
+  const monthKey = selectedMonth.value
+  actionMessage.value = ''
+  actionError.value = false
+  const loaded = await load(monthKey)
+  if (!loaded || monthKey !== selectedMonth.value || summary.value?.monthKey !== monthKey) return
+  const approvedSessionCount = summary.value.staffSessions.filter((session) =>
+    session.status === 'COMPLETED' && session.timesheetStatus === 'APPROVED'
+  ).length
+  actionMessage.value = `Đã cập nhật lương tháng ${monthKey}: ${approvedSessionCount} buổi chấm công đã duyệt, phải trả ${formatMoney(summary.value.staffDueTotal)}.`
 }
 
 function screenDestination(path: string) {
@@ -1079,6 +1160,7 @@ onBeforeUnmount(() => { requestVersion += 1 })
         <div class="monthly-summary-section-heading">
           <div><p class="monthly-summary-eyebrow">Nhân sự</p><h2 id="monthly-summary-staff-title">Lịch phân công và lương</h2></div>
           <div class="monthly-summary-staff-exports">
+            <button class="btn btn-primary" type="button" aria-label="Cập nhật lương" :aria-busy="loading" :disabled="loading || reportBusy" @click="updateStaffPaySummary"><AppIcon name="refresh" :size="15" /> {{ loading ? 'Đang cập nhật…' : 'Cập nhật lương' }}</button>
             <button class="btn btn-outline-primary" type="button" :aria-label="`Xuất ảnh ${staffPayView === 'calendar' ? 'lịch' : 'danh sách'}`" :disabled="reportBusy || hasPendingBatchDrafts || (staffPayView === 'calendar' ? !summary.staffSessions.length : !staffPayPeople.length)" @click="exportStaffPng">
               {{ staffPngBusy ? 'Đang tạo ảnh…' : `Xuất ảnh ${staffPayView === 'calendar' ? 'lịch' : 'danh sách'}` }}
             </button>
@@ -1093,7 +1175,7 @@ onBeforeUnmount(() => { requestVersion += 1 })
           <article><span>Đã trả lũy kế cho kỳ lương</span><strong>{{ formatMoney(summary.staffPaidTotal) }}</strong></article>
           <article><span>Còn lại theo mức đã nhập</span><strong>{{ formatMoney(staffBalanceTotal) }}</strong></article>
         </div>
-        <p class="monthly-summary-footnote monthly-summary-footnote--top">Đã trả lũy kế gắn với kỳ lương tháng {{ selectedMonthLabel }} và có thể gồm giao dịch ở tháng khác. Tháng này đã chi {{ formatMoney(teacherPaymentsThisMonth) }} cho giáo viên; khoản đó đã nằm trong tổng chi thực tế.</p>
+        <p class="monthly-summary-footnote monthly-summary-footnote--top">Lương phải trả chỉ tính chấm công đã duyệt của buổi hoàn tất. Đã trả lũy kế gắn với kỳ lương tháng {{ selectedMonthLabel }} và có thể gồm giao dịch ở tháng khác. Tháng này đã chi {{ formatMoney(teacherPaymentsThisMonth) }} cho giáo viên; khoản đó đã nằm trong tổng chi thực tế.</p>
         <div class="monthly-summary-payment-settings">
           <label>Ngày ghi trả<input v-model="paymentDate" type="date" /></label>
           <label>Hình thức thanh toán<select v-model="paymentMethod"><option v-for="method in paymentMethods" :key="method.value" :value="method.value">{{ method.label }}</option></select></label>
@@ -1120,7 +1202,7 @@ onBeforeUnmount(() => { requestVersion += 1 })
                 <article v-for="session in day.sessions" :key="session.sessionId" class="monthly-summary-staff-calendar__event" :class="`monthly-summary-staff-calendar__event--${session.status.toLowerCase().replace('_', '-')}`">
                   <strong>{{ formatBusinessTime(session.scheduledStartAt) }}<template v-if="session.scheduledEndAt">–{{ formatBusinessTime(session.scheduledEndAt) }}</template> · {{ session.classCode || session.className }}</strong>
                   <small>{{ sessionStatusLabel(session.status) }}</small>
-                  <span v-for="person in session.staff" :key="person.staffId">{{ person.staffName }}<small>{{ person.assignmentRole === 'ASSISTANT' ? 'Trợ giảng' : person.assignmentRole === 'TEACHER' ? 'Giáo viên' : 'Nhân sự' }}</small></span>
+                  <span v-for="person in session.staff" :key="person.staffId">{{ person.staffName }}<small>{{ person.assignmentRole === 'ASSISTANT' ? 'Trợ giảng' : person.assignmentRole === 'TEACHER' ? 'Giáo viên' : 'Nhân sự' }} · {{ staffTimesheetStatusLabel(person.timesheetStatus) }}</small></span>
                 </article>
               </div>
             </article>
@@ -1131,7 +1213,7 @@ onBeforeUnmount(() => { requestVersion += 1 })
         <div v-else class="monthly-summary-staff-people">
           <article v-for="person in staffPayPeople" :key="person.staffId" class="monthly-summary-staff-person">
             <button class="monthly-summary-staff-person__summary" type="button" :aria-expanded="expandedStaffIds.includes(person.staffId)" :aria-controls="`staff-pay-details-${person.staffId}`" @click="toggleStaffBreakdown(person.staffId)">
-              <span class="monthly-summary-staff-person__name"><strong>{{ person.staffName }}</strong><small>{{ person.staffCode || 'Chưa có mã' }} · {{ person.assignedSessionCount }} buổi được phân công · {{ person.completedSessionCount }} buổi hoàn tất</small></span>
+              <span class="monthly-summary-staff-person__name"><strong>{{ person.staffName }}</strong><small>{{ person.staffCode || 'Chưa có mã' }} · {{ person.assignedSessionCount }} buổi được phân công · {{ person.completedSessionCount }} buổi chấm công đã duyệt</small></span>
               <span><small>Phải trả</small><strong>{{ person.missingRateCount ? 'Chưa đủ mức lương' : formatMoney(person.amountDue) }}</strong></span>
               <span><small>Đã trả lũy kế</small><strong>{{ formatMoney(person.amountPaid) }}</strong></span>
               <span><small>Còn lại</small><strong>{{ person.missingRateCount ? 'Chưa đủ mức lương' : formatMoney(person.balance) }}</strong></span>
@@ -1140,10 +1222,10 @@ onBeforeUnmount(() => { requestVersion += 1 })
             <div v-if="expandedStaffIds.includes(person.staffId)" :id="`staff-pay-details-${person.staffId}`" class="monthly-summary-staff-person__details">
               <div class="monthly-summary-table-wrap">
                 <table class="monthly-summary-table">
-                  <thead><tr><th>Lớp</th><th>Buổi hoàn tất</th><th>Lương/buổi</th><th>Phải trả</th><th>Đã trả lũy kế</th><th>Còn lại</th><th>Nhập số tiền trả</th></tr></thead>
+                  <thead><tr><th>Lớp</th><th>Buổi chấm công đã duyệt</th><th>Lương/buổi</th><th>Phải trả</th><th>Đã trả lũy kế</th><th>Còn lại</th><th>Nhập số tiền trả</th></tr></thead>
                   <tbody>
                     <tr v-for="row in person.classRows" :key="staffKey(row)">
-                      <td data-label="Lớp">{{ row.classCode || row.className }}</td><td data-label="Buổi hoàn tất">{{ row.sessionCount }}</td>
+                      <td data-label="Lớp">{{ row.classCode || row.className }}</td><td data-label="Buổi chấm công đã duyệt">{{ row.sessionCount }}</td>
                       <td data-label="Lương/buổi"><div class="monthly-summary-rate-editor"><input v-model="staffRateDrafts[staffKey(row)]" type="number" min="0" step="1000" :aria-label="`Lương mỗi buổi của ${row.staffName} lớp ${row.className}`" /></div><small v-if="row.sessionFee === null" class="monthly-summary-staff-person__missing">Chưa nhập mức lương</small></td>
                       <td data-label="Phải trả">{{ formatMoney(row.amountDue) }}</td><td data-label="Đã trả lũy kế">{{ formatMoney(row.amountPaid) }}</td>
                       <td data-label="Còn lại">{{ formatMoney(row.balance) }}</td>
@@ -1151,6 +1233,39 @@ onBeforeUnmount(() => { requestVersion += 1 })
                     </tr>
                   </tbody>
                 </table>
+              </div>
+              <div class="monthly-summary-staff-timesheets">
+                <h3>Các buổi đã hoàn tất trong tháng</h3>
+                <div class="monthly-summary-table-wrap">
+                  <table class="monthly-summary-table">
+                    <thead><tr><th>Ngày</th><th>Lớp và giờ</th><th>Chấm công</th><th>Thao tác</th></tr></thead>
+                    <tbody>
+                      <tr v-for="session in completedStaffSessions(person)" :key="staffSessionKey(session)">
+                        <td data-label="Ngày">{{ formatBusinessDate(getBusinessDateKey(session.scheduledStartAt)) }}</td>
+                        <td data-label="Lớp và giờ">{{ session.classCode || session.className }} · {{ formatBusinessTime(session.scheduledStartAt) }}<template v-if="session.scheduledEndAt">–{{ formatBusinessTime(session.scheduledEndAt) }}</template></td>
+                        <td data-label="Chấm công">{{ staffTimesheetStatusLabel(session.timesheetStatus) }}</td>
+                        <td data-label="Thao tác">
+                          <div v-if="session.assignmentRole === 'TEACHER'" class="monthly-summary-row-actions">
+                            <template v-if="editingStaffTimesheetKey === staffSessionKey(session)">
+                              <select v-model="staffTimesheetEligibleDraft" :aria-label="`Trạng thái tính lương của ${session.staffName} ngày ${formatBusinessDate(getBusinessDateKey(session.scheduledStartAt))}`" :disabled="reportBusy">
+                                <option :value="true">Tính lương</option><option :value="false">Không tính lương</option>
+                              </select>
+                              <button class="btn btn-sm btn-primary" type="button" :disabled="reportBusy" @click="saveStaffTimesheetDecision(session, staffTimesheetEligibleDraft, 'edit')">Lưu sửa</button>
+                              <button class="btn btn-sm btn-outline-secondary" type="button" :disabled="reportBusy" @click="cancelEditingStaffTimesheet">Hủy</button>
+                            </template>
+                            <template v-else-if="session.timesheetStatus === 'APPROVED'">
+                              <button class="btn btn-sm btn-outline-primary" type="button" :disabled="reportBusy" @click="startEditingStaffTimesheet(session)">Sửa chấm công</button>
+                              <button class="btn btn-sm btn-outline-danger" type="button" :disabled="reportBusy" @click="saveStaffTimesheetDecision(session, false, 'remove')">Xóa chấm công</button>
+                            </template>
+                            <button v-else class="btn btn-sm btn-outline-primary" type="button" :disabled="reportBusy" @click="saveStaffTimesheetDecision(session, true, 'add')">{{ session.timesheetStatus === null ? 'Thêm chấm công' : session.timesheetStatus === 'REVOKED' ? 'Khôi phục chấm công' : 'Duyệt chấm công' }}</button>
+                          </div>
+                          <span v-else>Chỉ chấm công cho giáo viên được phân công</span>
+                        </td>
+                      </tr>
+                      <tr v-if="!completedStaffSessions(person).length"><td colspan="4" class="monthly-summary-table-empty">Nhân sự chưa có buổi hoàn tất trong tháng.</td></tr>
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           </article>
@@ -1463,6 +1578,9 @@ onBeforeUnmount(() => { requestVersion += 1 })
 .monthly-summary-staff-person__name strong { font-size: 14px; }
 .monthly-summary-staff-person__toggle { color: var(--color-primary); font-size: 11px; font-weight: 700; white-space: nowrap; }
 .monthly-summary-staff-person__details { border-top: 1px solid #e9efed; padding: 8px 13px; }
+.monthly-summary-staff-timesheets { margin-top: 16px; border-top: 1px solid #e9efed; padding-top: 12px; }
+.monthly-summary-staff-timesheets h3 { margin: 0 0 8px; font-size: 13px; }
+.monthly-summary-staff-timesheets select { min-height: 32px; border: 1px solid var(--color-border); border-radius: 7px; padding: 4px 7px; color: var(--color-text); background: #fff; font-size: 11px; }
 .monthly-summary-staff-person__missing { color: #795719 !important; font-size: 10px; }
 .monthly-summary-staff-person__details .monthly-summary-rate-editor { display: grid; align-items: start; }
 @media (max-width: 1100px) { .monthly-summary-cash-grid, .monthly-summary-cash-grid--five { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

@@ -50,6 +50,10 @@ vi.mock('./supabase', () => ({
             const sessionIds = query.queryFilters.find((item) => item.method === 'in' && item.args[0] === 'session_id')?.args[1] as string[] | undefined
             if (sessionIds) filtered = filtered.filter((row) => sessionIds.includes((row as { session_id: string }).session_id))
           }
+          if (table === 'timesheets' && Array.isArray(filtered)) {
+            const sessionIds = query.queryFilters.find((item) => item.method === 'in' && item.args[0] === 'session_id')?.args[1] as string[] | undefined
+            if (sessionIds) filtered = filtered.filter((row) => sessionIds.includes((row as { session_id: string }).session_id))
+          }
           const ranged = Array.isArray(filtered) && query.rangeArgs
             ? filtered.slice(query.rangeArgs[0], query.rangeArgs[1] + 1)
             : filtered
@@ -274,13 +278,17 @@ describe('monthly summary query', () => {
     mockState.responses.session_staff = [{
       session_id: 'qa-session-finance', staff_id: 'qa-teacher-1', assignment_role: 'TEACHER', staff: { id: 'qa-teacher-1', staff_code: 'QA-T1', full_name: 'QA Teacher' },
     }]
+    mockState.responses.timesheets = [{
+      id: 'qa-timesheet-finance', session_id: 'qa-session-finance', staff_id: 'qa-teacher-1', status: 'APPROVED',
+    }]
 
     const summary = await getMonthlyFinanceSummary('2026-11')
 
     expect(summary.staffPays[0]).toMatchObject({ staffName: 'QA Teacher', sessionCount: 1 })
     expect(summary.staffSessions[0]).toMatchObject({
-      sessionId: 'qa-session-finance', scheduledEndAt: '2026-11-03T11:00:00+07:00', assignmentRole: 'TEACHER',
+      sessionId: 'qa-session-finance', scheduledEndAt: '2026-11-03T11:00:00+07:00', assignmentRole: 'TEACHER', timesheetStatus: 'APPROVED',
     })
+    expect(mockState.selections.find(({ table }) => table === 'timesheets')?.columns).toBe('session_id,staff_id,status')
     expect(summary.studentFees[0]).toMatchObject({ studentId: 'qa-student-1', eligibleSessionCount: 1, totalSessionCount: 1, amountDue: 100 })
     expect(mockState.selections.find(({ table }) => table === 'class_memberships')?.columns)
       .toContain('students(id,student_code,full_name,status)')

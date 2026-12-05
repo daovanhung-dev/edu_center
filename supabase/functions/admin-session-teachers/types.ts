@@ -15,6 +15,13 @@ export interface UpdateTimesheetsInput {
   teacher_decisions: TeacherDecisionInput[];
 }
 
+export interface UpdateTimesheetDecisionInput {
+  operation: "update_timesheet_decision";
+  session_id: string;
+  staff_id: string;
+  eligible: boolean;
+}
+
 export interface ReadEligibilityInput {
   operation: "read_eligibility";
   session_ids: string[];
@@ -23,6 +30,7 @@ export interface ReadEligibilityInput {
 export type SessionTeachersInput =
   | UpdateAssignmentInput
   | UpdateTimesheetsInput
+  | UpdateTimesheetDecisionInput
   | ReadEligibilityInput;
 
 export interface AssignmentUpdateResult {
@@ -39,6 +47,14 @@ export interface TimesheetUpdateResult {
   status: "COMPLETED";
   timesheets_approved: number;
   teachers_not_eligible: number;
+}
+
+export interface TimesheetDecisionUpdateResult {
+  session_id: string;
+  staff_id: string;
+  status: "COMPLETED";
+  eligible: boolean;
+  timesheet_status: "PENDING" | "APPROVED" | "REJECTED" | "REVOKED" | null;
 }
 
 export interface EligibilityRow {

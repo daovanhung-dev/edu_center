@@ -1,4 +1,4 @@
-import type { AttendanceStatus, SessionStatus } from '@/shared/types/domain'
+import type { AttendanceStatus, SessionStatus, TimesheetStatus } from '@/shared/types/domain'
 import { getBusinessDateKey } from '@/shared/utils/session-calendar'
 
 export interface MonthlySummaryClassInfo {
@@ -63,6 +63,12 @@ export interface MonthlySummaryStaffAssignment {
   staff?: MonthlySummaryStaffInfo | MonthlySummaryStaffInfo[] | null
 }
 
+export interface MonthlySummaryTimesheet {
+  session_id: string
+  staff_id: string
+  status: TimesheetStatus
+}
+
 export interface MonthlySummaryStaffSession {
   sessionId: string
   classId: string
@@ -75,6 +81,7 @@ export interface MonthlySummaryStaffSession {
   staffCode: string | null
   staffName: string
   assignmentRole: 'TEACHER' | 'ASSISTANT' | null
+  timesheetStatus: TimesheetStatus | null
 }
 
 export interface MonthlySummaryStudentRate {
@@ -391,6 +398,7 @@ export function buildMonthlySummary(
   tuitionNextSessions: readonly MonthlySummarySession[] = [],
   tuitionNextRosterRows: readonly MonthlySummaryRosterRow[] = [],
   tuitionSettings: readonly MonthlySummaryTuitionClassSetting[] = [],
+  timesheets: readonly MonthlySummaryTimesheet[] = [],
 ): MonthlySummary {
   const sessionCounts = emptyCounts(SESSION_STATUSES)
   const attendanceCounts = emptyCounts(ATTENDANCE_STATUSES)
@@ -781,13 +789,18 @@ export function buildMonthlySummary(
     }
   }).sort((left, right) => (left.code ?? left.name).localeCompare(right.code ?? right.name, 'vi'))
 
-  const staffPairAssignments = new Map<string, { classId: string; staffId: string; staff: MonthlySummaryStaffInfo | null; assignedSessions: Set<string>; completedSessions: Set<string> }>()
+  const timesheetByAssignment = new Map(timesheets.map((timesheet) => [
+    `${timesheet.session_id}:${timesheet.staff_id}`,
+    timesheet.status,
+  ]))
+  const staffPairAssignments = new Map<string, { classId: string; staffId: string; staff: MonthlySummaryStaffInfo | null; forecastSessions: Set<string>; approvedSessions: Set<string> }>()
   const staffSessions: MonthlySummaryStaffSession[] = []
   for (const assignment of staffAssignments) {
     const session = sessionById.get(assignment.session_id)
     if (!session || session.status === 'CANCELLED') continue
     const classInfo = one(session.classes) ?? classMeta.get(session.class_id) ?? { id: session.class_id, code: null, name: 'Lớp chưa đặt tên' }
     const staffInfo = one(assignment.staff)
+    const timesheetStatus = timesheetByAssignment.get(`${session.id}:${assignment.staff_id}`) ?? null
     staffSessions.push({
       sessionId: session.id,
       classId: session.class_id,
@@ -800,17 +813,21 @@ export function buildMonthlySummary(
       staffCode: staffInfo?.staff_code ?? null,
       staffName: staffInfo?.full_name ?? 'Nhân sự',
       assignmentRole: assignment.assignment_role ?? null,
+      timesheetStatus,
     })
     const key = `${session.class_id}:${assignment.staff_id}`
     const pair = staffPairAssignments.get(key) ?? {
       classId: session.class_id,
       staffId: assignment.staff_id,
       staff: one(assignment.staff),
-      assignedSessions: new Set<string>(),
-      completedSessions: new Set<string>(),
+      forecastSessions: new Set<string>(),
+      approvedSessions: new Set<string>(),
     }
-    pair.assignedSessions.add(session.id)
-    if (session.status === 'COMPLETED') pair.completedSessions.add(session.id)
+    if (session.status === 'COMPLETED') {
+      if (timesheetStatus === 'APPROVED') pair.approvedSessions.add(session.id)
+    } else {
+      pair.forecastSessions.add(session.id)
+    }
     staffPairAssignments.set(key, pair)
   }
   const staffRateByKey = new Map(staffRates.map((rate) => [`${rate.class_id}:${rate.staff_id}`, rate]))
@@ -819,7 +836,7 @@ export function buildMonthlySummary(
       const classInfo = classMeta.get(pair.classId) ?? { id: pair.classId, code: null, name: 'Lớp chưa đặt tên' }
       const rate = staffRateByKey.get(`${pair.classId}:${pair.staffId}`)
       const sessionFee = rate ? Number(rate.session_fee) : null
-      const amountDue = sessionFee === null ? null : sessionFee * pair.completedSessions.size
+      const amountDue = sessionFee === null ? null : sessionFee * pair.approvedSessions.size
       const amountPaid = countPayments(paymentEntries, rate?.id ?? null, 'STAFF')
       return {
         rateId: rate?.id ?? null,
@@ -829,11 +846,11 @@ export function buildMonthlySummary(
         staffId: pair.staffId,
         staffCode: pair.staff?.staff_code ?? null,
         staffName: pair.staff?.full_name ?? 'Nhân sự',
-        sessionCount: pair.completedSessions.size,
-        forecastSessionCount: pair.assignedSessions.size,
+        sessionCount: pair.approvedSessions.size,
+        forecastSessionCount: pair.forecastSessions.size + pair.approvedSessions.size,
         sessionFee,
         amountDue,
-        forecastAmount: sessionFee === null ? null : sessionFee * pair.assignedSessions.size,
+        forecastAmount: sessionFee === null ? null : sessionFee * (pair.forecastSessions.size + pair.approvedSessions.size),
         amountPaid,
         balance: amountDue === null ? null : Math.max(0, amountDue - amountPaid),
       }

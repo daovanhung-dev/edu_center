@@ -379,6 +379,7 @@ export async function getMonthlySummary(monthKey: string) {
     .flatMap((session) => (session.session_staff || []).map((row: any) => ({
       session_id: session.id,
       staff_id: row.staff_id,
+      assignment_role: row.assignment_role,
       staff: row.staff || teachers.find((person) => person.id === row.staff_id),
     })))
   const studentRates = monthMemberships.map((membership) => {
@@ -435,10 +436,68 @@ export async function getMonthlySummary(monthKey: string) {
   const priorEntries = monthlyFinanceEntryOverrides.get(monthKey) || [
     { id: `qa-entry-operations-${monthKey}`, direction: 'EXPENSE', entry_type: 'MANUAL', category: 'Vận hành', amount: 120000, transaction_date: `${monthKey}-22`, payment_method: 'CASH', description: 'QA- Chi phí vật dụng lớp', class_id: 'qa-class-1', student_id: null, staff_id: null, student_rate_id: null, class_tuition_rate_id: null, staff_rate_id: null, archived_at: null, classes: classes[0] },
   ]
-  return buildMonthlySummary(monthKey, monthSessions, rosterRows, monthMemberships, assignments, studentRates, staffRates, priorEntries, priorEntries, classTuitionRates, studentTuitionDiscounts, tuitionNextSessions, tuitionNextRosterRows, tuitionSettings)
+  const monthTimesheets = timesheets
+    .filter((row) => monthSessions.some((session) => session.id === row.session_id))
+    .map((row) => ({ session_id: row.session_id, staff_id: row.staff_id, status: row.status }))
+  return buildMonthlySummary(monthKey, monthSessions, rosterRows, monthMemberships, assignments, studentRates, staffRates, priorEntries, priorEntries, classTuitionRates, studentTuitionDiscounts, tuitionNextSessions, tuitionNextRosterRows, tuitionSettings, monthTimesheets)
 }
 export async function getMonthlyLearningSummary(monthKey: string) { return getMonthlySummary(monthKey) }
 export async function getMonthlyFinanceSummary(monthKey: string) { return getMonthlySummary(monthKey) }
+
+export async function setCompletedSessionTimesheetDecision(input: { session_id: string; staff_id: string; eligible: boolean }) {
+  await query(true)
+  const session = sessions.find((row) => row.id === input.session_id)
+  if (!session || session.status !== 'COMPLETED') throw new Error('QA session is not completed')
+  const assignment = (session.session_staff || []).find((row: any) => row.staff_id === input.staff_id && row.assignment_role === 'TEACHER')
+  if (!assignment) throw new Error('QA teacher is no longer assigned')
+  assignment.timesheet_eligible = input.eligible
+  let timesheet = timesheets.find((row) => row.session_id === input.session_id && row.staff_id === input.staff_id)
+  if (!timesheet && input.eligible) {
+    timesheet = {
+      id: `qa-timesheet-${timesheets.length + 1}`,
+      session_id: input.session_id,
+      staff_id: input.staff_id,
+      status: 'APPROVED',
+      submitted_at: at(0, '10:00'),
+      approved_at: at(0, '10:00'),
+      approved_by: 'qa-admin',
+      rejection_reason: null,
+      revoked_at: null,
+      revoked_by: null,
+      revoked_reason: null,
+      notes: null,
+      sessions: { ...session, classes: session.classes },
+      staff: assignment.staff || teachers.find((row) => row.id === input.staff_id),
+    }
+    timesheets.push(timesheet)
+  } else if (timesheet) {
+    if (input.eligible) {
+      timesheet.status = 'APPROVED'
+      timesheet.approved_at = at(0, '10:00')
+      timesheet.approved_by = 'qa-admin'
+      timesheet.rejection_reason = null
+      timesheet.revoked_at = null
+      timesheet.revoked_by = null
+      timesheet.revoked_reason = null
+    } else if (timesheet.status === 'APPROVED') {
+      timesheet.status = 'REVOKED'
+      timesheet.revoked_at = at(0, '10:00')
+      timesheet.revoked_by = 'qa-admin'
+      timesheet.revoked_reason = 'QA- Chấm công không tính lương.'
+      timesheet.rejection_reason = null
+    } else {
+      timesheet.status = 'REJECTED'
+      timesheet.rejection_reason = 'QA- Chấm công không tính lương.'
+    }
+  }
+  return {
+    session_id: input.session_id,
+    staff_id: input.staff_id,
+    status: 'COMPLETED' as const,
+    eligible: input.eligible,
+    timesheet_status: input.eligible ? 'APPROVED' as const : timesheet?.status ?? null,
+  }
+}
 
 export async function copyPreviousMonthlyFinanceRates(month_key: string) {
   await query(true)

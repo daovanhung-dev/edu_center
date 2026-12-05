@@ -67,6 +67,7 @@ const publicMessages: Record<string, string> = {
   SESSION_ROSTER_MISMATCH: 'Danh sách học sinh đã thay đổi. Hãy tải lại buổi học và kiểm tra toàn bộ điểm danh.',
   ADMIN_SESSION_TEACHER_REQUIRED: 'Buổi học cần có ít nhất một giáo viên được phân công trước khi chốt.',
   SESSION_TEACHER_DECISION_REQUIRED: 'Hãy chọn Tính công hoặc Không tính công cho từng giáo viên được phân công.',
+  SESSION_TEACHER_NOT_ASSIGNED: 'Giáo viên không còn được phân công cho buổi này. Hãy tải lại lương rồi thử lại.',
   DUPLICATE_TEACHER_DECISION: 'Quyết định chấm công có giáo viên bị trùng. Hãy tải lại và thử lại.',
   SESSION_CANCELLED: 'Buổi học đã hủy nên không thể sửa phân công hoặc chấm công.',
   TIMESHEET_NOT_ELIGIBLE: 'Admin đã xác nhận buổi này không tính công cho bạn.',

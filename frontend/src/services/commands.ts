@@ -977,6 +977,20 @@ export async function setCompletedSessionTimesheets(input: {
   }>('admin-session-teachers', { operation: 'update_timesheets', ...input })
 }
 
+export function setCompletedSessionTimesheetDecision(input: {
+  session_id: string
+  staff_id: string
+  eligible: boolean
+}) {
+  return invokeFunction<typeof input & { operation: 'update_timesheet_decision' }, {
+    session_id: string
+    staff_id: string
+    status: 'COMPLETED'
+    eligible: boolean
+    timesheet_status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'REVOKED' | null
+  }>('admin-session-teachers', { operation: 'update_timesheet_decision', ...input })
+}
+
 export interface SessionRosterMutationResult {
   session_id: string
   added: number

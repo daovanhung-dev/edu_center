@@ -12,6 +12,7 @@ export interface MonthlyStaffPayPerson {
   balance: number | null
   missingRateCount: number
   classRows: MonthlySummaryStaffPay[]
+  sessions: MonthlySummaryStaffSession[]
 }
 
 export interface MonthlyStaffCalendarSession {
@@ -22,7 +23,7 @@ export interface MonthlyStaffCalendarSession {
   status: MonthlySummaryStaffSession['status']
   scheduledStartAt: string
   scheduledEndAt: string | null
-  staff: Array<Pick<MonthlySummaryStaffSession, 'staffId' | 'staffCode' | 'staffName' | 'assignmentRole'>>
+  staff: Array<Pick<MonthlySummaryStaffSession, 'staffId' | 'staffCode' | 'staffName' | 'assignmentRole' | 'timesheetStatus'>>
 }
 
 export function groupMonthlyStaffPays(summary: MonthlySummary): MonthlyStaffPayPerson[] {
@@ -39,8 +40,10 @@ export function groupMonthlyStaffPays(summary: MonthlySummary): MonthlyStaffPayP
       balance: 0,
       missingRateCount: 0,
       classRows: [],
+      sessions: [],
     }
     person.assignedSessionCount += 1
+    person.sessions.push(session)
     people.set(session.staffId, person)
   }
 
@@ -56,6 +59,7 @@ export function groupMonthlyStaffPays(summary: MonthlySummary): MonthlyStaffPayP
       balance: 0,
       missingRateCount: 0,
       classRows: [],
+      sessions: [],
     }
     person.completedSessionCount += row.sessionCount
     person.amountPaid += row.amountPaid
@@ -75,6 +79,7 @@ export function groupMonthlyStaffPays(summary: MonthlySummary): MonthlyStaffPayP
       amountDue: person.missingRateCount ? null : person.amountDue,
       balance: person.missingRateCount ? null : person.balance,
       classRows: [...person.classRows].sort((left, right) => (left.classCode || left.className).localeCompare(right.classCode || right.className, 'vi')),
+      sessions: [...person.sessions].sort((left, right) => Date.parse(left.scheduledStartAt) - Date.parse(right.scheduledStartAt)),
     }))
     .sort((left, right) => left.staffName.localeCompare(right.staffName, 'vi'))
 }
@@ -100,6 +105,7 @@ export function groupMonthlyStaffCalendar(sessions: readonly MonthlySummaryStaff
         staffCode: assignment.staffCode,
         staffName: assignment.staffName,
         assignmentRole: assignment.assignmentRole,
+        timesheetStatus: assignment.timesheetStatus,
       })
     }
     session.staff.sort((left, right) => left.staffName.localeCompare(right.staffName, 'vi'))

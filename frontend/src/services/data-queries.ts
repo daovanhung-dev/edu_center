@@ -13,6 +13,7 @@ import type {
   MonthlySummaryStaffRate,
   MonthlySummaryStudentRate,
   MonthlySummaryStudentTuitionDiscount,
+  MonthlySummaryTimesheet,
   MonthlySummaryTuitionClassSetting,
 } from '@/shared/utils/monthly-summary'
 
@@ -444,6 +445,7 @@ async function loadMonthlyRoster(
 
 type MonthlyFinanceSource = {
   staffAssignments: MonthlySummaryStaffAssignment[]
+  timesheets: MonthlySummaryTimesheet[]
   studentRates: MonthlySummaryStudentRate[]
   staffRates: MonthlySummaryStaffRate[]
   classTuitionRates: MonthlySummaryClassTuitionRate[]
@@ -457,13 +459,23 @@ async function loadMonthlyFinance(source: MonthlyActivitySource): Promise<Monthl
   const { sessions, monthStart, nextMonth, year, month, usesClassSessionTuition } = source
   const sessionIds = sessions.filter((session) => session.status !== 'CANCELLED').map((session) => session.id)
   const staffAssignments: MonthlySummaryStaffAssignment[] = []
+  const timesheets: MonthlySummaryTimesheet[] = []
   for (let sessionOffset = 0; sessionOffset < sessionIds.length; sessionOffset += 100) {
+    const sessionPage = sessionIds.slice(sessionOffset, sessionOffset + 100)
     const page = await unwrap<MonthlySummaryStaffAssignment[]>(supabase.from('session_staff')
       .select('session_id,staff_id,assignment_role,staff!session_staff_staff_id_fkey(id,staff_code,full_name)')
-      .in('session_id', sessionIds.slice(sessionOffset, sessionOffset + 100))
+      .in('session_id', sessionPage)
       .order('session_id')
       .order('staff_id'))
     staffAssignments.push(...page)
+
+    const timesheetPage = await loadPages<MonthlySummaryTimesheet>((from, to) => supabase.from('timesheets')
+      .select('session_id,staff_id,status')
+      .in('session_id', sessionPage)
+      .order('session_id')
+      .order('staff_id')
+      .range(from, to))
+    timesheets.push(...timesheetPage)
   }
 
   const [studentRates, staffRates, classTuitionRates, studentTuitionDiscounts, tuitionSettings] = await Promise.all([
@@ -510,7 +522,7 @@ async function loadMonthlyFinance(source: MonthlyActivitySource): Promise<Monthl
     collectPayments('staff_rate_id', staffRates.map((row) => row.id)),
   ])
   return {
-    staffAssignments, studentRates, staffRates, classTuitionRates, studentTuitionDiscounts, tuitionSettings,
+    staffAssignments, timesheets, studentRates, staffRates, classTuitionRates, studentTuitionDiscounts, tuitionSettings,
     paymentEntries: [...new Map(paymentEntries.map((entry) => [entry.id, entry])).values()], monthEntries,
   }
 }
@@ -527,7 +539,7 @@ function buildFinanceSummary(
     monthKey, source.sessions, rosterRows, source.memberships, finance.staffAssignments, finance.studentRates,
     finance.staffRates, finance.paymentEntries, finance.monthEntries, finance.classTuitionRates,
     finance.studentTuitionDiscounts,
-    tuitionNextSessions, tuitionNextRosterRows, finance.tuitionSettings,
+    tuitionNextSessions, tuitionNextRosterRows, finance.tuitionSettings, finance.timesheets,
   )
 }
 

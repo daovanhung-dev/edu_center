@@ -4,6 +4,7 @@ import type {
   AssignmentUpdateResult,
   EligibilityRow,
   TeacherDecisionInput,
+  TimesheetDecisionUpdateResult,
   TimesheetUpdateResult,
 } from "./types.ts";
 
@@ -602,6 +603,79 @@ export function createSessionTeachersStore(database: Sql = createDatabase()) {
           status: "COMPLETED",
           timesheets_approved: approved,
           teachers_not_eligible: notEligible,
+        };
+      });
+    },
+
+    async updateTimesheetDecision(
+      sessionId: string,
+      staffId: string,
+      eligible: boolean,
+      actorUserId: string,
+    ): Promise<TimesheetDecisionUpdateResult> {
+      return await database.begin(async (tx) => {
+        await assertPermissions(tx, actorUserId, ["ACADEMIC_MANAGE", "TIMESHEET_APPROVE"]);
+        const session = await readSession(tx, sessionId);
+        if (session.status !== "COMPLETED") throw codedError("SESSION_NOT_COMPLETED");
+
+        const currentTeachers = await readSessionTeachers(tx, sessionId);
+        const current = currentTeachers.find((teacher) => teacher.staff_id === staffId);
+        if (!current) throw codedError("SESSION_TEACHER_NOT_ASSIGNED");
+
+        const previousTimesheets = await tx<TimesheetRow[]>`
+          select id, status
+          from public.timesheets
+          where session_id = ${sessionId}::uuid and staff_id = ${staffId}::uuid
+          for update
+        `;
+        const previousStatus = previousTimesheets[0]?.status ?? null;
+
+        await tx`
+          update public.session_staff
+          set timesheet_eligible = ${eligible}
+          where session_id = ${sessionId}::uuid
+            and staff_id = ${staffId}::uuid
+            and assignment_role = 'TEACHER'
+        `;
+        if (eligible) {
+          await applyEligible(tx, sessionId, staffId, current.timesheet_eligible, actorUserId);
+        } else {
+          await applyNotEligible(tx, sessionId, staffId, current.timesheet_eligible, actorUserId);
+        }
+
+        const nextTimesheets = await tx<TimesheetRow[]>`
+          select id, status
+          from public.timesheets
+          where session_id = ${sessionId}::uuid and staff_id = ${staffId}::uuid
+          for update
+        `;
+        const timesheetStatus = (nextTimesheets[0]?.status ?? null) as TimesheetDecisionUpdateResult["timesheet_status"];
+        if (current.timesheet_eligible !== eligible || previousStatus !== timesheetStatus) {
+          await writeAudit(
+            tx,
+            actorUserId,
+            "SESSION_ADMIN_TIMESHEET_DECISION_UPDATE",
+            "sessions",
+            sessionId,
+            {
+              staff_id: staffId,
+              timesheet_eligible: current.timesheet_eligible,
+              timesheet_status: previousStatus,
+            },
+            {
+              staff_id: staffId,
+              timesheet_eligible: eligible,
+              timesheet_status: timesheetStatus,
+            },
+          );
+        }
+
+        return {
+          session_id: sessionId,
+          staff_id: staffId,
+          status: "COMPLETED",
+          eligible,
+          timesheet_status: timesheetStatus,
         };
       });
     },

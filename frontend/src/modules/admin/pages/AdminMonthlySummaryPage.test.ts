@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   copyPreviousMonthlyFinanceRates: vi.fn(),
   confirmMonthlyPrepaidSchedule: vi.fn(),
   createMonthlyFinanceEntry: vi.fn(),
+  setCompletedSessionTimesheetDecision: vi.fn(),
   downloadMonthlyStaffPayPng: vi.fn(),
   downloadMonthlyStaffPayWorkbook: vi.fn(),
 }))
@@ -37,6 +38,7 @@ vi.mock('@/services/commands', async (importOriginal) => ({
   copyPreviousMonthlyFinanceRates: mocks.copyPreviousMonthlyFinanceRates,
   confirmMonthlyPrepaidSchedule: mocks.confirmMonthlyPrepaidSchedule,
   createMonthlyFinanceEntry: mocks.createMonthlyFinanceEntry,
+  setCompletedSessionTimesheetDecision: mocks.setCompletedSessionTimesheetDecision,
 }))
 
 function summary(monthKey = '2026-11', overrides: Partial<MonthlySummary> = {}): MonthlySummary {
@@ -89,13 +91,13 @@ function summary(monthKey = '2026-11', overrides: Partial<MonthlySummary> = {}):
     }],
     staffPays: [{
       rateId: 'qa-rate-staff', classId: 'qa-class-1', classCode: 'QA-MATH', className: 'QA Toán 5A',
-      staffId: 'qa-teacher-1', staffCode: 'QA-T-001', staffName: 'QA Giáo viên', sessionCount: 2, forecastSessionCount: 3,
-      sessionFee: 300000, amountDue: 600000, forecastAmount: 900000, amountPaid: 0, balance: 600000,
+      staffId: 'qa-teacher-1', staffCode: 'QA-T-001', staffName: 'QA Giáo viên', sessionCount: 1, forecastSessionCount: 2,
+      sessionFee: 300000, amountDue: 300000, forecastAmount: 600000, amountPaid: 0, balance: 300000,
     }],
     staffSessions: [
-      { sessionId: 'qa-session-1', classId: 'qa-class-1', classCode: 'QA-MATH', className: 'QA Toán 5A', status: 'SCHEDULED', scheduledStartAt: `${monthKey}-12T10:00:00+07:00`, scheduledEndAt: `${monthKey}-12T11:00:00+07:00`, staffId: 'qa-teacher-1', staffCode: 'QA-T-001', staffName: 'QA Giáo viên', assignmentRole: 'TEACHER' },
-      { sessionId: 'qa-session-2', classId: 'qa-class-1', classCode: 'QA-MATH', className: 'QA Toán 5A', status: 'COMPLETED', scheduledStartAt: `${monthKey}-05T10:00:00+07:00`, scheduledEndAt: `${monthKey}-05T11:00:00+07:00`, staffId: 'qa-teacher-1', staffCode: 'QA-T-001', staffName: 'QA Giáo viên', assignmentRole: 'TEACHER' },
-      { sessionId: 'qa-session-3', classId: 'qa-class-1', classCode: 'QA-MATH', className: 'QA Toán 5A', status: 'COMPLETED', scheduledStartAt: `${monthKey}-19T10:00:00+07:00`, scheduledEndAt: `${monthKey}-19T11:00:00+07:00`, staffId: 'qa-teacher-1', staffCode: 'QA-T-001', staffName: 'QA Giáo viên', assignmentRole: 'TEACHER' },
+      { sessionId: 'qa-session-1', classId: 'qa-class-1', classCode: 'QA-MATH', className: 'QA Toán 5A', status: 'SCHEDULED', scheduledStartAt: `${monthKey}-12T10:00:00+07:00`, scheduledEndAt: `${monthKey}-12T11:00:00+07:00`, staffId: 'qa-teacher-1', staffCode: 'QA-T-001', staffName: 'QA Giáo viên', assignmentRole: 'TEACHER', timesheetStatus: null },
+      { sessionId: 'qa-session-2', classId: 'qa-class-1', classCode: 'QA-MATH', className: 'QA Toán 5A', status: 'COMPLETED', scheduledStartAt: `${monthKey}-05T10:00:00+07:00`, scheduledEndAt: `${monthKey}-05T11:00:00+07:00`, staffId: 'qa-teacher-1', staffCode: 'QA-T-001', staffName: 'QA Giáo viên', assignmentRole: 'TEACHER', timesheetStatus: 'APPROVED' },
+      { sessionId: 'qa-session-3', classId: 'qa-class-1', classCode: 'QA-MATH', className: 'QA Toán 5A', status: 'COMPLETED', scheduledStartAt: `${monthKey}-19T10:00:00+07:00`, scheduledEndAt: `${monthKey}-19T11:00:00+07:00`, staffId: 'qa-teacher-1', staffCode: 'QA-T-001', staffName: 'QA Giáo viên', assignmentRole: 'TEACHER', timesheetStatus: null },
     ],
     financeEntries: [{
       id: 'qa-entry-1', direction: 'INCOME', entry_type: 'TUITION_PAYMENT', category: 'Học phí',
@@ -113,7 +115,7 @@ function summary(monthKey = '2026-11', overrides: Partial<MonthlySummary> = {}):
     financeBalance: 250000,
     tuitionDueTotal: 900000,
     tuitionPaidTotal: 250000,
-    staffDueTotal: 600000,
+    staffDueTotal: 300000,
     staffPaidTotal: 0,
     ...overrides,
   }
@@ -145,6 +147,7 @@ describe('AdminMonthlySummaryPage child screens', () => {
     mocks.copyPreviousMonthlyFinanceRates.mockReset().mockResolvedValue({ copied_student_rates: 0, copied_class_tuition_rates: 1, copied_student_discounts: 1, copied_collection_modes: 1, copied_staff_rates: 1 })
     mocks.confirmMonthlyPrepaidSchedule.mockReset().mockResolvedValue({ saved: true })
     mocks.createMonthlyFinanceEntry.mockReset().mockResolvedValue({ saved: true })
+    mocks.setCompletedSessionTimesheetDecision.mockReset().mockResolvedValue({ status: 'COMPLETED' })
     vi.stubGlobal('confirm', vi.fn(() => true))
   })
   afterEach(() => {
@@ -382,6 +385,61 @@ describe('AdminMonthlySummaryPage child screens', () => {
     }))
   })
 
+  it('refreshes salary from source data without writing a salary transaction', async () => {
+    setRoute(monthlySummaryPaths.staffPay)
+    const wrapper = mountPage()
+    await flushPromises()
+    mocks.getMonthlyFinanceSummary.mockResolvedValueOnce(summary('2026-11', {
+      staffPays: [{ ...summary().staffPays[0]!, sessionCount: 0, amountDue: 0, balance: 0 }],
+      staffDueTotal: 0,
+    }))
+
+    await wrapper.get('[aria-label="Cập nhật lương"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.getMonthlyFinanceSummary).toHaveBeenCalledTimes(2)
+    expect(mocks.getMonthlyFinanceSummary).toHaveBeenLastCalledWith('2026-11')
+    expect(wrapper.text()).toContain('Đã cập nhật lương tháng 2026-11: 1 buổi chấm công đã duyệt, phải trả 0 ₫.')
+    expect(mocks.applyMonthlyFinanceBatch).not.toHaveBeenCalled()
+    expect(mocks.setCompletedSessionTimesheetDecision).not.toHaveBeenCalled()
+  })
+
+  it('shows completed work dates and allows adding, editing, and removing timesheet decisions', async () => {
+    setRoute(monthlySummaryPaths.staffPay)
+    const wrapper = mountPage()
+    await flushPromises()
+    await wrapper.get('[aria-label="Kiểu xem báo cáo lương"] button:nth-child(2)').trigger('click')
+    await wrapper.get('.monthly-summary-staff-person__summary').trigger('click')
+
+    const details = wrapper.get('.monthly-summary-staff-timesheets')
+    expect(details.text()).toContain('5 thg 11, 2026')
+    expect(details.text()).toContain('Đã duyệt · tính lương')
+    expect(details.text()).toContain('19 thg 11, 2026')
+    expect(details.text()).toContain('Thêm chấm công')
+    await details.findAll('button').find((button) => button.text() === 'Thêm chấm công')!.trigger('click')
+    await flushPromises()
+    expect(mocks.setCompletedSessionTimesheetDecision).toHaveBeenNthCalledWith(1, {
+      session_id: 'qa-session-3', staff_id: 'qa-teacher-1', eligible: true,
+    })
+
+    const refreshedDetails = wrapper.get('.monthly-summary-staff-timesheets')
+    await refreshedDetails.findAll('button').find((button) => button.text() === 'Sửa chấm công')!.trigger('click')
+    await refreshedDetails.get('select').setValue('false')
+    await refreshedDetails.findAll('button').find((button) => button.text() === 'Lưu sửa')!.trigger('click')
+    await flushPromises()
+    expect(mocks.setCompletedSessionTimesheetDecision).toHaveBeenNthCalledWith(2, {
+      session_id: 'qa-session-2', staff_id: 'qa-teacher-1', eligible: false,
+    })
+
+    const finalDetails = wrapper.get('.monthly-summary-staff-timesheets')
+    await finalDetails.findAll('button').find((button) => button.text() === 'Xóa chấm công')!.trigger('click')
+    await flushPromises()
+    expect(mocks.setCompletedSessionTimesheetDecision).toHaveBeenNthCalledWith(3, {
+      session_id: 'qa-session-2', staff_id: 'qa-teacher-1', eligible: false,
+    })
+    expect(wrapper.text()).toContain('lịch sử chấm công được giữ lại')
+  })
+
   it('switches salary between the assigned-session calendar and staff list and exports each selected view', async () => {
     setRoute(monthlySummaryPaths.staffPay)
     const wrapper = mountPage()
@@ -390,17 +448,17 @@ describe('AdminMonthlySummaryPage child screens', () => {
     expect(wrapper.get('.monthly-summary-staff-calendar').text()).toContain('QA Giáo viên')
     expect(wrapper.get('.monthly-summary-staff-calendar').text()).toContain('Đã lên lịch')
     expect(wrapper.text()).not.toContain('Chưa nhập mức lương')
-    await wrapper.findAll('.monthly-summary-staff-exports button')[0]!.trigger('click')
+    await wrapper.get('[aria-label="Xuất ảnh lịch"]').trigger('click')
     await flushPromises()
     expect(mocks.downloadMonthlyStaffPayPng).toHaveBeenLastCalledWith(summary('2026-11'), 'calendar')
     await wrapper.get('[aria-label="Kiểu xem báo cáo lương"] button:nth-child(2)').trigger('click')
     expect(wrapper.get('.monthly-summary-staff-person__summary').text()).toContain('QA Giáo viên')
-    expect(wrapper.get('.monthly-summary-staff-person__summary').text()).toContain('2 buổi hoàn tất')
+    expect(wrapper.get('.monthly-summary-staff-person__summary').text()).toContain('1 buổi chấm công đã duyệt')
 
-    await wrapper.findAll('.monthly-summary-staff-exports button')[0]!.trigger('click')
+    await wrapper.get('[aria-label="Xuất ảnh danh sách"]').trigger('click')
     await flushPromises()
     expect(mocks.downloadMonthlyStaffPayPng).toHaveBeenCalledWith(summary('2026-11'), 'list')
-    await wrapper.findAll('.monthly-summary-staff-exports button')[1]!.trigger('click')
+    await wrapper.get('[aria-label="Xuất Excel lương"]').trigger('click')
     await flushPromises()
     expect(mocks.downloadMonthlyStaffPayWorkbook).toHaveBeenCalledWith(summary('2026-11'))
   })

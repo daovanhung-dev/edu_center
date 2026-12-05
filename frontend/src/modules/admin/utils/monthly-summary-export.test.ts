@@ -58,9 +58,9 @@ const summary: MonthlySummary = {
     sessionFee: 300000, amountDue: 600000, forecastAmount: 900000, amountPaid: 100000, balance: 500000,
   }],
   staffSessions: [
-    { sessionId: 'qa-session-completed', classId: 'qa-class-1', classCode: 'QA-MATH', className: 'QA Toán 5A', status: 'COMPLETED', scheduledStartAt: '2026-11-15T10:00:00+07:00', scheduledEndAt: '2026-11-15T11:00:00+07:00', staffId: 'qa-staff-1', staffCode: 'QA-T-001', staffName: 'QA Giáo viên', assignmentRole: 'TEACHER' },
-    { sessionId: 'qa-session-completed-2', classId: 'qa-class-1', classCode: 'QA-MATH', className: 'QA Toán 5A', status: 'COMPLETED', scheduledStartAt: '2026-11-17T10:00:00+07:00', scheduledEndAt: '2026-11-17T11:00:00+07:00', staffId: 'qa-staff-1', staffCode: 'QA-T-001', staffName: 'QA Giáo viên', assignmentRole: 'TEACHER' },
-    { sessionId: 'qa-session-scheduled', classId: 'qa-class-1', classCode: 'QA-MATH', className: 'QA Toán 5A', status: 'SCHEDULED', scheduledStartAt: '2026-11-22T10:00:00+07:00', scheduledEndAt: '2026-11-22T11:00:00+07:00', staffId: 'qa-staff-1', staffCode: 'QA-T-001', staffName: 'QA Giáo viên', assignmentRole: 'TEACHER' },
+    { sessionId: 'qa-session-completed', classId: 'qa-class-1', classCode: 'QA-MATH', className: 'QA Toán 5A', status: 'COMPLETED', scheduledStartAt: '2026-11-15T10:00:00+07:00', scheduledEndAt: '2026-11-15T11:00:00+07:00', staffId: 'qa-staff-1', staffCode: 'QA-T-001', staffName: 'QA Giáo viên', assignmentRole: 'TEACHER', timesheetStatus: 'APPROVED' },
+    { sessionId: 'qa-session-completed-2', classId: 'qa-class-1', classCode: 'QA-MATH', className: 'QA Toán 5A', status: 'COMPLETED', scheduledStartAt: '2026-11-17T10:00:00+07:00', scheduledEndAt: '2026-11-17T11:00:00+07:00', staffId: 'qa-staff-1', staffCode: 'QA-T-001', staffName: 'QA Giáo viên', assignmentRole: 'TEACHER', timesheetStatus: 'APPROVED' },
+    { sessionId: 'qa-session-scheduled', classId: 'qa-class-1', classCode: 'QA-MATH', className: 'QA Toán 5A', status: 'SCHEDULED', scheduledStartAt: '2026-11-22T10:00:00+07:00', scheduledEndAt: '2026-11-22T11:00:00+07:00', staffId: 'qa-staff-1', staffCode: 'QA-T-001', staffName: 'QA Giáo viên', assignmentRole: 'TEACHER', timesheetStatus: null },
   ],
   financeEntries: [{
     id: 'qa-entry-1', direction: 'INCOME', entry_type: 'TUITION_PAYMENT', category: 'QA Học phí',

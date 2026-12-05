@@ -6,8 +6,10 @@ import type {
   ReadEligibilityInput,
   SessionTeachersCaller,
   SessionTeachersInput,
+  TimesheetDecisionUpdateResult,
   TimesheetUpdateResult,
   UpdateAssignmentInput,
+  UpdateTimesheetDecisionInput,
   UpdateTimesheetsInput,
 } from "./types.ts";
 
@@ -23,6 +25,12 @@ export interface SessionTeachersStore {
     decisions: UpdateTimesheetsInput["teacher_decisions"],
     actorUserId: string,
   ): Promise<TimesheetUpdateResult>;
+  updateTimesheetDecision(
+    sessionId: string,
+    staffId: string,
+    eligible: boolean,
+    actorUserId: string,
+  ): Promise<TimesheetDecisionUpdateResult>;
 }
 
 export interface SessionTeachersDependencies {
@@ -89,6 +97,20 @@ function parseInput(value: unknown): SessionTeachersInput | null {
       if (new Set(parsed.map((decision) => decision.staff_id)).size !== parsed.length) return null;
       return { operation: "update_timesheets", session_id: sessionId, teacher_decisions: parsed } satisfies UpdateTimesheetsInput;
     }
+    case "update_timesheet_decision": {
+      const sessionId = value.session_id;
+      const staffId = value.staff_id;
+      return typeof sessionId === "string" && UUID_PATTERN.test(sessionId)
+        && typeof staffId === "string" && UUID_PATTERN.test(staffId)
+        && typeof value.eligible === "boolean"
+        ? {
+          operation: "update_timesheet_decision",
+          session_id: sessionId,
+          staff_id: staffId,
+          eligible: value.eligible,
+        } satisfies UpdateTimesheetDecisionInput
+        : null;
+    }
     default:
       return null;
   }
@@ -146,6 +168,14 @@ export function createSessionTeachersHandler(dependencies: SessionTeachersDepend
       const store = dependencies.getStore();
       if (input.operation === "update_assignment") {
         return ok(await store.updateAssignment(input.session_id, input.staff_ids, caller.user.id));
+      }
+      if (input.operation === "update_timesheet_decision") {
+        return ok(await store.updateTimesheetDecision(
+          input.session_id,
+          input.staff_id,
+          input.eligible,
+          caller.user.id,
+        ));
       }
       return ok(await store.updateTimesheets(input.session_id, input.teacher_decisions, caller.user.id));
     } catch (error) {
