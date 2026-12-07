@@ -19,7 +19,7 @@ import {
 import { getMonthlyFinanceSummary, getMonthlyLearningSummary, getMonthlySummary } from '@/services/data-queries'
 import type { AttendanceStatus, SessionStatus } from '@/shared/types/domain'
 import type { MonthlyFinanceEntry, MonthlySummary, MonthlySummaryPerformance, MonthlySummaryStaffPay, MonthlySummaryStaffSession, MonthlySummaryStudentFee } from '@/shared/utils/monthly-summary'
-import { downloadMonthlySummaryWorkbook } from '@/modules/admin/utils/monthly-summary-export'
+import { downloadMonthlyClassTuitionWorkbook, downloadMonthlySummaryWorkbook } from '@/modules/admin/utils/monthly-summary-export'
 import { downloadMonthlyStaffPayPng, downloadMonthlyStaffPayWorkbook, type MonthlyStaffPayView } from '@/modules/admin/utils/monthly-staff-pay-export'
 import { groupMonthlyStaffCalendar, groupMonthlyStaffPays } from '@/modules/admin/utils/monthly-staff-pay'
 import { normalizeAppError } from '@/shared/utils/errors'
@@ -82,6 +82,7 @@ const selectedMonth = ref(monthFromRoute(route.query.month) ?? getBusinessDateKe
 const summary = ref<MonthlySummary | null>(null)
 const loading = ref(false)
 const exportBusy = ref(false)
+const tuitionClassExportBusy = ref('')
 const staffWorkbookBusy = ref(false)
 const staffPngBusy = ref(false)
 const staffPayView = ref<MonthlyStaffPayView>('calendar')
@@ -92,7 +93,7 @@ const errorMessage = ref('')
 const actionMessage = ref('')
 const actionError = ref(false)
 const actionBusy = ref(false)
-const reportBusy = computed(() => actionBusy.value || exportBusy.value || staffWorkbookBusy.value || staffPngBusy.value)
+const reportBusy = computed(() => actionBusy.value || exportBusy.value || tuitionClassExportBusy.value !== '' || staffWorkbookBusy.value || staffPngBusy.value)
 const paymentDate = ref(defaultDateForMonth(selectedMonth.value))
 const paymentMethod = ref<MonthlyFinancePaymentMethod>('CASH')
 const studentRateDrafts = reactive<Record<string, string>>({})
@@ -101,6 +102,10 @@ const classTuitionRateDrafts = reactive<Record<string, string | number>>({})
 const originalClassTuitionRateDrafts = reactive<Record<string, string>>({})
 const tuitionDiscountDrafts = reactive<Record<string, string | number>>({})
 const originalTuitionDiscountDrafts = reactive<Record<string, string>>({})
+const tuitionAdjustmentDrafts = reactive<Record<string, string | number>>({})
+const originalTuitionAdjustmentDrafts = reactive<Record<string, string>>({})
+const tuitionAdjustmentReasonDrafts = reactive<Record<string, string>>({})
+const originalTuitionAdjustmentReasonDrafts = reactive<Record<string, string>>({})
 const tuitionModeDrafts = reactive<Record<string, 'POSTPAID' | 'PREPAID'>>({})
 const originalTuitionModeDrafts = reactive<Record<string, 'POSTPAID' | 'PREPAID'>>({})
 const expandedTuitionClasses = ref<string[]>([])
@@ -207,6 +212,38 @@ const preparedBatch = computed(() => {
   let settingsCount = 0
 
   if (screen.value === 'finance-tuition' && summary.value) {
+    result.student_tuition_adjustments = []
+    for (const row of summary.value.studentFees) {
+      const key = studentKey(row)
+      const amountDraft = tuitionAdjustmentDrafts[key] ?? '0'
+      const amount = signedMoneyDraft(amountDraft)
+      const originalAmount = Number(originalTuitionAdjustmentDrafts[key] ?? '0')
+      const reason = (tuitionAdjustmentReasonDrafts[key] ?? '').trim()
+      const originalReason = originalTuitionAdjustmentReasonDrafts[key] ?? ''
+      if (amount === null) {
+        invalid(key, `${row.studentName} · ${row.classCode || row.className}`, 'Phụ thu/giảm phải là số nguyên VND, có thể nhập số âm.')
+        continue
+      }
+      if (amount === 0) {
+        if (originalAmount !== 0) result.student_tuition_adjustments.push({
+          class_id: row.classId, student_id: row.studentId, adjustment_amount: 0, reason: '',
+        })
+        continue
+      }
+      if (!reason) {
+        invalid(key, `${row.studentName} · ${row.classCode || row.className}`, 'Cần ghi lý do khi có phụ thu hoặc giảm học phí.')
+        continue
+      }
+      if (reason.length > 500) {
+        invalid(key, `${row.studentName} · ${row.classCode || row.className}`, 'Lý do tối đa 500 ký tự.')
+        continue
+      }
+      if (amount !== originalAmount || reason !== originalReason) result.student_tuition_adjustments.push({
+        class_id: row.classId, student_id: row.studentId, adjustment_amount: amount, reason,
+      })
+    }
+    settingsCount += result.student_tuition_adjustments.length
+
     if (!usesClassSessionTuition.value) {
       result.student_rates = []
       for (const row of summary.value.studentFees) {
@@ -257,8 +294,10 @@ const preparedBatch = computed(() => {
       const rateChanged = usesClassSessionTuition.value
         ? String(classTuitionRateDrafts[row.classId] ?? '') !== originalClassTuitionRateDrafts[row.classId]
           || String(tuitionDiscountDrafts[studentKey(row)] ?? '') !== originalTuitionDiscountDrafts[studentKey(row)]
+          || tuitionAdjustmentChanged(row)
           || (tuitionModeDrafts[row.classId] ?? row.collectionMode) !== originalTuitionModeDrafts[row.classId]
         : String(studentRateDrafts[studentKey(row)] ?? '') !== originalStudentRateDrafts[studentKey(row)]
+          || tuitionAdjustmentChanged(row)
       if (amount === null || amount < 1) invalid(key, `${row.studentName} · ${row.classCode || row.className}`, 'Số tiền thu phải là số nguyên VND lớn hơn 0.')
       else if (!row.rateId && !rateChanged) invalid(key, `${row.studentName} · ${row.classCode || row.className}`, 'Chưa có mức học phí cho dòng này.')
       else if (!rateChanged && (row.balance === null || amount > row.balance)) invalid(key, `${row.studentName} · ${row.classCode || row.className}`, 'Số tiền thu vượt số còn lại hiện tại.')
@@ -407,6 +446,14 @@ function moneyDraft(value: string | number | undefined): number | null {
   return Number.isSafeInteger(number) && number >= 0 ? number : null
 }
 
+function signedMoneyDraft(value: string | number | undefined): number | null {
+  if (typeof value === 'number') return Number.isSafeInteger(value) ? value : null
+  if (value === undefined) return null
+  if (!value.trim()) return 0
+  const number = Number(value)
+  return Number.isSafeInteger(number) ? number : null
+}
+
 function hasEnteredDraft(value: string | number | undefined) {
   return value !== undefined && value !== '' && !(typeof value === 'string' && value.trim() === '')
 }
@@ -417,6 +464,13 @@ function rateWidth(value: number | null) {
 }
 
 function studentKey(row: MonthlySummaryStudentFee) { return `${row.classId}:${row.studentId}` }
+function tuitionAdjustmentChanged(row: MonthlySummaryStudentFee) {
+  const key = studentKey(row)
+  const amount = signedMoneyDraft(tuitionAdjustmentDrafts[key] ?? '0')
+  const originalAmount = Number(originalTuitionAdjustmentDrafts[key] ?? '0')
+  const reason = (tuitionAdjustmentReasonDrafts[key] ?? '').trim()
+  return amount !== originalAmount || (amount !== 0 && reason !== (originalTuitionAdjustmentReasonDrafts[key] ?? ''))
+}
 function staffKey(row: MonthlySummaryStaffPay) { return `${row.classId}:${row.staffId}` }
 function studentPaymentKey(row: MonthlySummaryStudentFee) { return `${row.billingModel}:${row.classId}:${row.studentId}` }
 function staffPaymentKey(row: MonthlySummaryStaffPay) { return row.rateId ?? `staff:${staffKey(row)}` }
@@ -428,6 +482,7 @@ function clearRecord(record: Record<string, unknown>) {
 function syncDrafts(result: MonthlySummary) {
   for (const record of [studentRateDrafts, originalStudentRateDrafts, classTuitionRateDrafts, originalClassTuitionRateDrafts,
     tuitionDiscountDrafts, originalTuitionDiscountDrafts, tuitionModeDrafts, originalTuitionModeDrafts,
+    tuitionAdjustmentDrafts, originalTuitionAdjustmentDrafts, tuitionAdjustmentReasonDrafts, originalTuitionAdjustmentReasonDrafts,
     staffRateDrafts, originalStaffRateDrafts, paymentDrafts]) clearRecord(record)
   for (const row of result.studentFees) {
     const key = studentKey(row)
@@ -435,6 +490,10 @@ function syncDrafts(result: MonthlySummary) {
     originalStudentRateDrafts[key] = studentRateDrafts[key]
     tuitionDiscountDrafts[key] = String(row.discountPercent)
     originalTuitionDiscountDrafts[key] = String(row.discountPercent)
+    tuitionAdjustmentDrafts[key] = String(row.adjustmentAmount)
+    originalTuitionAdjustmentDrafts[key] = String(row.adjustmentAmount)
+    tuitionAdjustmentReasonDrafts[key] = row.adjustmentReason ?? ''
+    originalTuitionAdjustmentReasonDrafts[key] = row.adjustmentReason ?? ''
     paymentDrafts[studentPaymentKey(row)] = ''
   }
   for (const rate of result.classTuitionRates) {
@@ -568,6 +627,25 @@ async function exportMonthlySummary() {
     actionError.value = true
   } finally {
     exportBusy.value = false
+  }
+}
+
+async function exportTuitionClassWorkbook(classId: string) {
+  if (!summary.value || reportBusy.value || hasPendingBatchDrafts.value || loading.value) return
+  const monthKey = selectedMonth.value
+  tuitionClassExportBusy.value = classId
+  actionMessage.value = ''
+  actionError.value = false
+  try {
+    const savedSummary = await getMonthlySummary(monthKey)
+    await downloadMonthlyClassTuitionWorkbook(savedSummary, classId)
+    const classRow = savedSummary.tuitionClasses.find((row) => row.id === classId)
+    actionMessage.value = `Đã tạo Excel học phí lớp ${classRow?.code || classRow?.name || ''} tháng ${monthKey}.`
+  } catch (error) {
+    actionMessage.value = normalizeAppError(error, 'Không xuất được Excel học phí lớp. Vui lòng thử lại.').message
+    actionError.value = true
+  } finally {
+    tuitionClassExportBusy.value = ''
   }
 }
 
@@ -1283,6 +1361,7 @@ onBeforeUnmount(() => { requestVersion += 1 })
         </div>
         <p v-if="usesClassSessionTuition" class="monthly-summary-footnote monthly-summary-footnote--top">Thu sau chỉ tính buổi đã hoàn tất có học sinh trong roster và membership hiệu lực; vắng hoặc vắng có phép không tính học phí, các trạng thái khác được tính. Thu trước dựa trên buổi đã lập cho tháng kế tiếp; buổi hoàn tất vắng hoặc vắng có phép trong tháng thu được bù tối đa bằng số buổi dịch vụ và cần chốt lịch trước khi thu.</p>
         <p v-else class="monthly-summary-footnote monthly-summary-footnote--top">Nhập mức tháng theo từng học sinh. Số buổi phân bổ lấy các buổi không hủy có học sinh trong roster và membership hiệu lực, trừ buổi vắng hoặc vắng có phép.</p>
+        <p class="monthly-summary-footnote monthly-summary-footnote--top">Phụ thu/giảm nhập theo VND có dấu (+ hoặc −), kèm lý do; áp dụng riêng cho tháng đang chọn. Số phải thu tối thiểu là 0 ₫. Điều chỉnh không sửa các giao dịch đã thu.</p>
         <div class="monthly-summary-cash-grid monthly-summary-cash-grid--three">
           <article><span>Học phí phải thu</span><strong>{{ formatMoney(summary.tuitionDueTotal) }}</strong></article>
           <article><span>Đã thu lũy kế cho kỳ dịch vụ</span><strong>{{ formatMoney(summary.tuitionPaidTotal) }}</strong></article>
@@ -1303,17 +1382,22 @@ onBeforeUnmount(() => { requestVersion += 1 })
         </ul>
         <div class="monthly-summary-tuition-classes">
           <article v-for="classRow in summary.tuitionClasses" :key="`fees:${classRow.id}`" class="monthly-summary-tuition-class">
-            <button
-              class="monthly-summary-tuition-class__summary"
-              type="button"
-              :aria-expanded="expandedTuitionClasses.includes(classRow.id)"
-              :aria-controls="`tuition-details-${classRow.id}`"
-              @click="toggleTuitionClass(classRow.id)"
-            >
-              <span class="monthly-summary-tuition-class__name"><strong>{{ classRow.code || classRow.name }}</strong><small>{{ classRow.name }} · {{ classRow.activeStudentCount }} học sinh</small></span>
-              <span class="monthly-summary-tuition-class__amount"><strong>{{ formatMoney(classRow.amountPaid) }} / {{ usesClassSessionTuition && classRow.sessionFee === null ? 'Chưa nhập giá' : formatMoney(usesClassSessionTuition && classRow.collectionMode === 'PREPAID' && !classRow.scheduleConfirmed ? classRow.provisionalAmount : classRow.amountDue) }}</strong><small>{{ usesClassSessionTuition && classRow.collectionMode === 'PREPAID' && !classRow.scheduleConfirmed ? 'Đã thu / Tạm tính' : 'Đã thu / Tổng học phí' }}</small></span>
-              <AppIcon name="chevron" :class="{ 'monthly-summary-tuition-class__chevron--open': expandedTuitionClasses.includes(classRow.id) }" class="monthly-summary-tuition-class__chevron" :size="18" />
-            </button>
+            <div class="monthly-summary-tuition-class__header">
+              <button
+                class="monthly-summary-tuition-class__summary"
+                type="button"
+                :aria-expanded="expandedTuitionClasses.includes(classRow.id)"
+                :aria-controls="`tuition-details-${classRow.id}`"
+                @click="toggleTuitionClass(classRow.id)"
+              >
+                <span class="monthly-summary-tuition-class__name"><strong>{{ classRow.code || classRow.name }}</strong><small>{{ classRow.name }} · {{ classRow.activeStudentCount }} học sinh</small></span>
+                <span class="monthly-summary-tuition-class__amount"><strong>{{ formatMoney(classRow.amountPaid) }} / {{ usesClassSessionTuition && classRow.sessionFee === null ? 'Chưa nhập giá' : formatMoney(usesClassSessionTuition && classRow.collectionMode === 'PREPAID' && !classRow.scheduleConfirmed ? classRow.provisionalAmount : classRow.amountDue) }}</strong><small>{{ usesClassSessionTuition && classRow.collectionMode === 'PREPAID' && !classRow.scheduleConfirmed ? 'Đã thu / Tạm tính' : 'Đã thu / Tổng học phí' }}</small></span>
+                <AppIcon name="chevron" :class="{ 'monthly-summary-tuition-class__chevron--open': expandedTuitionClasses.includes(classRow.id) }" class="monthly-summary-tuition-class__chevron" :size="18" />
+              </button>
+              <button class="btn btn-sm btn-outline-primary monthly-summary-tuition-class__export" type="button" :aria-label="`Xuất Excel học phí lớp ${classRow.code || classRow.name}`" :disabled="reportBusy || hasPendingBatchDrafts || loading" @click="exportTuitionClassWorkbook(classRow.id)">
+                {{ tuitionClassExportBusy === classRow.id ? 'Đang xuất…' : 'Xuất Excel' }}
+              </button>
+            </div>
             <div v-if="expandedTuitionClasses.includes(classRow.id)" :id="`tuition-details-${classRow.id}`" class="monthly-summary-tuition-class__details">
               <div v-if="usesClassSessionTuition" class="monthly-summary-class-tuition-controls">
                 <div class="monthly-summary-class-tuition-controls__mode">
@@ -1343,14 +1427,16 @@ onBeforeUnmount(() => { requestVersion += 1 })
               <div class="monthly-summary-table-wrap">
                 <table class="monthly-summary-table">
                   <thead>
-                    <tr v-if="usesClassSessionTuition"><th>Học sinh</th><th>Giảm giá</th><th>Buổi tính phí</th><th>Buổi được bù</th><th>Phải thu</th><th>Đã thu</th><th>Còn lại</th><th>Nhập số tiền thu</th></tr>
-                    <tr v-else><th>Học sinh</th><th>Mức học phí/tháng</th><th>Buổi tính phí</th><th>Phải thu</th><th>Đã thu</th><th>Còn lại</th><th>Nhập số tiền thu</th></tr>
+                    <tr v-if="usesClassSessionTuition"><th>Học sinh</th><th>Giảm giá</th><th>Phụ thu/giảm (VND)</th><th>Lý do</th><th>Buổi tính phí</th><th>Buổi được bù</th><th>Phải thu</th><th>Đã thu</th><th>Còn lại</th><th>Nhập số tiền thu</th></tr>
+                    <tr v-else><th>Học sinh</th><th>Mức học phí/tháng</th><th>Phụ thu/giảm (VND)</th><th>Lý do</th><th>Buổi tính phí</th><th>Phải thu</th><th>Đã thu</th><th>Còn lại</th><th>Nhập số tiền thu</th></tr>
                   </thead>
                   <tbody>
                     <tr v-for="row in entriesForClass(classRow.id)" :key="studentKey(row)">
                       <td data-label="Học sinh">{{ row.studentName }}</td>
                       <td v-if="usesClassSessionTuition" data-label="Giảm giá"><div class="monthly-summary-rate-editor"><input v-model="tuitionDiscountDrafts[studentKey(row)]" type="number" min="0" max="100" step="1" :aria-label="`Phần trăm giảm giá của ${row.studentName}`" /><span>%</span></div></td>
                       <td v-else data-label="Mức học phí/tháng"><div class="monthly-summary-rate-editor"><input v-model="studentRateDrafts[studentKey(row)]" type="number" min="0" step="1000" :aria-label="`Học phí tháng của ${row.studentName} lớp ${row.className}`" /></div></td>
+                      <td data-label="Phụ thu/giảm (VND)"><div class="monthly-summary-rate-editor"><input v-model="tuitionAdjustmentDrafts[studentKey(row)]" type="number" step="1000" :aria-label="`Phụ thu hoặc giảm học phí của ${row.studentName} lớp ${row.className}, nhập số âm để giảm`" /></div></td>
+                      <td data-label="Lý do"><input v-model="tuitionAdjustmentReasonDrafts[studentKey(row)]" class="monthly-summary-adjustment-reason" type="text" maxlength="500" :aria-label="`Lý do phụ thu hoặc giảm học phí của ${row.studentName} lớp ${row.className}`" placeholder="Lý do" /></td>
                       <td data-label="Buổi tính phí">{{ usesClassSessionTuition ? row.billableSessionCount : row.eligibleSessionCount }}/{{ row.totalSessionCount }}</td>
                       <td v-if="usesClassSessionTuition" data-label="Buổi được bù">{{ row.collectionMode === 'PREPAID' ? row.makeupSessionCount : '—' }}</td>
                       <td data-label="Phải thu"><span v-if="row.isProvisional" class="monthly-summary-provisional-label">Tạm tính · </span>{{ formatMoney(row.amountDue) }}</td>
@@ -1358,7 +1444,7 @@ onBeforeUnmount(() => { requestVersion += 1 })
                       <td data-label="Còn lại">{{ row.isProvisional ? '—' : formatMoney(row.balance) }}</td>
                       <td data-label="Nhập số tiền thu"><div class="monthly-summary-payment-editor"><input v-model="paymentDrafts[studentPaymentKey(row)]" type="number" min="1" step="1000" :disabled="row.isProvisional" :aria-label="`Số tiền thu của ${row.studentName} lớp ${row.className}`" /></div></td>
                     </tr>
-                    <tr v-if="!entriesForClass(classRow.id).length"><td :colspan="usesClassSessionTuition ? 8 : 7" class="monthly-summary-table-empty">Không có học sinh đang hoạt động với buổi đủ điều kiện trong kỳ dịch vụ.</td></tr>
+                    <tr v-if="!entriesForClass(classRow.id).length"><td :colspan="usesClassSessionTuition ? 10 : 9" class="monthly-summary-table-empty">Không có học sinh đang hoạt động với buổi đủ điều kiện trong kỳ dịch vụ.</td></tr>
                   </tbody>
                 </table>
               </div>
@@ -1499,14 +1585,18 @@ onBeforeUnmount(() => { requestVersion += 1 })
 .monthly-summary-class-tuition-controls__discount .monthly-summary-rate-editor input { width: 75px; min-width: 65px; }
 .monthly-summary-tuition-classes { display: grid; gap: 10px; margin-top: 14px; }
 .monthly-summary-tuition-class { overflow: hidden; border: 1px solid #dce8e4; border-radius: 12px; background: #fff; }
-.monthly-summary-tuition-class__summary { display: grid; width: 100%; grid-template-columns: minmax(0, 1fr) auto auto; gap: 16px; align-items: center; border: 0; padding: 14px 16px; color: var(--color-text); background: #f8fbfa; text-align: left; }
+.monthly-summary-tuition-class__header { display: flex; align-items: stretch; background: #f8fbfa; }
+.monthly-summary-tuition-class__summary { display: grid; flex: 1; min-width: 0; grid-template-columns: minmax(0, 1fr) auto auto; gap: 16px; align-items: center; border: 0; padding: 14px 16px; color: var(--color-text); background: #f8fbfa; text-align: left; }
 .monthly-summary-tuition-class__summary:hover { background: #f1f8f5; }
+.monthly-summary-tuition-class__export { flex: 0 0 auto; align-self: center; margin: 8px 12px 8px 0; white-space: nowrap; }
 .monthly-summary-tuition-class__name, .monthly-summary-tuition-class__amount { display: grid; gap: 3px; }
 .monthly-summary-tuition-class__name strong, .monthly-summary-tuition-class__amount strong { font-size: 13px; }
 .monthly-summary-tuition-class__name small, .monthly-summary-tuition-class__amount small { color: var(--color-text-secondary); font-size: 11px; }
 .monthly-summary-tuition-class__chevron { color: var(--color-text-secondary); transform: rotate(90deg); transition: transform .15s ease; }
 .monthly-summary-tuition-class__chevron--open { transform: rotate(-90deg); }
 .monthly-summary-tuition-class__details { border-top: 1px solid #e9efed; padding: 14px; }
+.monthly-summary-tuition-class__details .monthly-summary-table { min-width: 1180px; }
+.monthly-summary-adjustment-reason { width: 190px; min-height: 32px; border: 1px solid var(--color-border); border-radius: 7px; padding: 5px 7px; font-size: 12px; }
 .monthly-summary-prepaid-status { display: flex; grid-column: 1 / -1; align-items: center; justify-content: space-between; gap: 12px; border-radius: 9px; padding: 10px 12px; color: #195f4d; background: #edf8f3; font-size: 12px; }
 .monthly-summary-prepaid-status p { margin: 0; }
 .monthly-summary-prepaid-status--provisional { color: #795719; background: #fff8e8; }
@@ -1588,7 +1678,7 @@ onBeforeUnmount(() => { requestVersion += 1 })
 @media (max-width: 767.98px) {
   .monthly-summary-page { gap: 13px; }.monthly-summary-controls { width: 100%; }.monthly-summary-controls__input { min-width: 0; flex: 1; }.monthly-summary-controls__refresh { padding-inline: 10px; }.monthly-summary-controls__export { flex: 1; }
   .monthly-summary-session-card, .monthly-summary-panel { border-radius: 15px; padding: 16px; }.monthly-summary-status-grid { gap: 8px; }.monthly-summary-status { grid-template-columns: auto 1fr auto; gap: 6px; padding: 11px 9px; }.monthly-summary-status__label { font-size: 11px; }
-  .monthly-summary-section-heading { align-items: flex-start; flex-direction: column; }.monthly-summary-section-actions { width: 100%; justify-content: flex-start; }.monthly-summary-section-actions .btn { flex: 1; white-space: nowrap; font-size: 11px; }.monthly-summary-class-tuition-controls { grid-template-columns: 1fr; }.monthly-summary-tuition-class__summary { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 12px; }.monthly-summary-tuition-class__amount { grid-column: 1; grid-row: 2; }.monthly-summary-tuition-class__chevron { grid-column: 2; grid-row: 1 / span 2; }.monthly-summary-prepaid-status { align-items: flex-start; flex-direction: column; }
+  .monthly-summary-section-heading { align-items: flex-start; flex-direction: column; }.monthly-summary-section-actions { width: 100%; justify-content: flex-start; }.monthly-summary-section-actions .btn { flex: 1; white-space: nowrap; font-size: 11px; }.monthly-summary-class-tuition-controls { grid-template-columns: 1fr; }.monthly-summary-tuition-class__summary { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 12px; }.monthly-summary-tuition-class__amount { grid-column: 1; grid-row: 2; }.monthly-summary-tuition-class__chevron { grid-column: 2; grid-row: 1 / span 2; }.monthly-summary-tuition-class__export { margin: 7px 8px 7px 0; padding-inline: 8px; font-size: 10px; }.monthly-summary-prepaid-status { align-items: flex-start; flex-direction: column; }
   .monthly-summary-navigation { grid-template-columns: 1fr; gap: 10px; }.monthly-summary-navigation__group { max-width: none; }
   .monthly-summary-staff-exports { width: 100%; justify-content: flex-start; }.monthly-summary-staff-exports .btn { flex: 1; }.monthly-summary-staff-person__summary { grid-template-columns: 1fr 1fr; gap: 10px; }.monthly-summary-staff-person__name { grid-column: 1 / -1; }.monthly-summary-staff-person__toggle { justify-self: end; }
   .monthly-summary-student-filters { grid-template-columns: 1fr; }.monthly-summary-cash-grid, .monthly-summary-cash-grid--three, .monthly-summary-cash-grid--five { grid-template-columns: repeat(2, minmax(0, 1fr)); }.monthly-summary-entry-form__grid { grid-template-columns: 1fr 1fr; }.monthly-summary-entry-form__description { grid-column: span 2; }

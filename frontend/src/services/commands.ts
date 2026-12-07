@@ -237,6 +237,7 @@ export type MonthlyFinanceBatchInput = {
   student_rates?: Array<{ class_id: string; student_id: string; monthly_fee: number }>
   class_tuition_rates?: Array<{ class_id: string; session_fee: number }>
   student_discounts?: Array<{ class_id: string; student_id: string; discount_percent: number }>
+  student_tuition_adjustments?: Array<{ class_id: string; student_id: string; adjustment_amount: number; reason: string }>
   collection_modes?: Array<{ class_id: string; collection_mode: 'POSTPAID' | 'PREPAID' }>
   staff_rates?: Array<{ class_id: string; staff_id: string; session_fee: number }>
   payments?: Array<{ class_id: string; student_id?: string; staff_id?: string; amount: number }>

@@ -29,7 +29,7 @@ Với mọi tác vụ coding, test hoặc sửa lỗi, luôn dùng Chrome để 
 
 HVC_EDU quản lý hồ sơ học sinh/giáo viên, lớp và membership theo ngày, lịch lặp, buổi học theo ngày, kết quả học tập liên tục, video bài học, yêu cầu chấm công theo buổi và tổng kết hoạt động/chuyên cần theo tháng cho Admin. Vai trò hoạt động là `ROOT_ADMIN`, `ADMIN`, `TEACHER`, `STUDENT`; `ASSISTANT` và `PARENT` là vai trò lịch sử.
 
-ClassMonth, payroll, kế toán cũ và một số module lịch sử vẫn có thể tồn tại trong migration/database. Trang Tổng kết tháng dùng bảng `monthly_finance_*` riêng để quản lý mức tháng và dòng tiền; điều đó không mở lại workflow cũ. Xem [phạm vi và luồng nghiệp vụ](product-and-workflows.md) trước khi mở rộng.
+ClassMonth, payroll, kế toán cũ và một số module lịch sử vẫn có thể tồn tại trong migration/database. Trang Tổng kết tháng dùng bảng `monthly_finance_*` riêng để quản lý mức tháng, điều chỉnh học phí và dòng tiền; màn Học phí có thể xuất riêng từng lớp. Điều đó không mở lại workflow cũ. Xem [phạm vi và luồng nghiệp vụ](product-and-workflows.md) trước khi mở rộng.
 
 ## Dữ liệu và an toàn
 

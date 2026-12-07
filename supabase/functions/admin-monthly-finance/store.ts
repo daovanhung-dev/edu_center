@@ -199,6 +199,7 @@ export function createMonthlyFinanceStore(sql: Sql = postgres(databaseUrl(), {
   saveStudentRate(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   saveClassTuitionRate(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   saveStudentTuitionDiscount(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
+  saveStudentTuitionAdjustment(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   saveTuitionCollectionMode(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   confirmPrepaidSchedule(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   saveStaffRate(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
@@ -358,6 +359,80 @@ export function createMonthlyFinanceStore(sql: Sql = postgres(databaseUrl(), {
       });
     },
 
+    async saveStudentTuitionAdjustment(input, actorUserId) {
+      const { year, month } = monthParts(input.month_key!);
+      return await sql.begin(async (tx) => {
+        await authorize(tx, actorUserId);
+        if (input.month_key! >= "2026-11") {
+          await tx`
+            select id from public.monthly_finance_tuition_class_rates
+            where class_id = ${input.class_id!}::uuid and year = ${year} and month = ${month}
+            for update
+          `;
+        } else {
+          await tx`
+            select id from public.monthly_finance_student_rates
+            where class_id = ${input.class_id!}::uuid and student_id = ${input.student_id!}::uuid
+              and year = ${year} and month = ${month}
+            for update
+          `;
+        }
+        const settingRows = input.month_key! >= "2026-11"
+          ? await tx<{ collection_mode: string }[]>`
+            select collection_mode from public.monthly_finance_tuition_class_settings
+            where class_id = ${input.class_id!}::uuid and year = ${year} and month = ${month}
+            for update
+          `
+          : [];
+        const service = settingRows[0]?.collection_mode === "PREPAID" ? nextMonth(year, month) : { year, month };
+        await assertMonthlyMembership(tx, input.class_id!, input.student_id!, service.year, service.month);
+        await assertActiveStudent(tx, input.student_id!);
+
+        const beforeRows = await tx<{ row: Record<string, unknown> }[]>`
+          select to_jsonb(adjustment) as row from public.monthly_finance_tuition_student_adjustments adjustment
+          where class_id = ${input.class_id!}::uuid and student_id = ${input.student_id!}::uuid
+            and year = ${year} and month = ${month} for update
+        `;
+        const before = beforeRows[0]?.row ?? null;
+        if (input.adjustment_amount === 0) {
+          if (before) {
+            await tx`
+              delete from public.monthly_finance_tuition_student_adjustments
+              where class_id = ${input.class_id!}::uuid and student_id = ${input.student_id!}::uuid
+                and year = ${year} and month = ${month}
+            `;
+            await writeAudit(
+              tx, actorUserId, "MONTHLY_TUITION_ADJUSTMENT_CLEAR",
+              "monthly_finance_tuition_student_adjustments", String(before.id), before, null,
+              "Admin cleared the student tuition adjustment.",
+            );
+          }
+          return { saved: true };
+        }
+
+        const rows = await tx<{ row: Record<string, unknown> }[]>`
+          insert into public.monthly_finance_tuition_student_adjustments(
+            class_id, student_id, year, month, adjustment_amount, reason, created_by
+          ) values (
+            ${input.class_id!}::uuid, ${input.student_id!}::uuid, ${year}, ${month},
+            ${input.adjustment_amount!}, ${input.reason!}, ${actorUserId}::uuid
+          )
+          on conflict (class_id, student_id, year, month) do update set
+            adjustment_amount = excluded.adjustment_amount,
+            reason = excluded.reason
+          returning to_jsonb(monthly_finance_tuition_student_adjustments) as row
+        `;
+        const row = rows[0]?.row;
+        if (!row) throw codedError("TUITION_ADJUSTMENT_SAVE_FAILED");
+        await writeAudit(
+          tx, actorUserId, "MONTHLY_TUITION_ADJUSTMENT_SAVE",
+          "monthly_finance_tuition_student_adjustments", String(row.id), before, row,
+          `Admin saved a student tuition adjustment: ${input.reason!}`,
+        );
+        return { saved: true };
+      });
+    },
+
     async saveTuitionCollectionMode(input, actorUserId) {
       const { year, month } = monthParts(input.month_key!);
       return await sql.begin(async (tx) => {
@@ -484,6 +559,12 @@ export function createMonthlyFinanceStore(sql: Sql = postgres(databaseUrl(), {
           }, actorUserId));
           savedSettings += 1;
         }
+        for (const row of input.student_tuition_adjustments ?? []) {
+          await execute("student_tuition_adjustment", `${row.class_id}:${row.student_id}`, () => transactionStore.saveStudentTuitionAdjustment({
+            operation: "save_student_tuition_adjustment", month_key: input.month_key, ...row,
+          }, actorUserId));
+          savedSettings += 1;
+        }
         for (const row of input.staff_rates ?? []) {
           await execute("staff_rate", `${row.class_id}:${row.staff_id}`, () => transactionStore.saveStaffRate({
             operation: "save_staff_rate", month_key: input.month_key, ...row,
@@ -590,6 +671,12 @@ export function createMonthlyFinanceStore(sql: Sql = postgres(databaseUrl(), {
                 and year = ${year} and month = ${month} for update
             `;
             const discountPercent = Number(discountRows[0]?.discount_percent ?? 0);
+            const adjustmentRows = await tx<{ adjustment_amount: string | number }[]>`
+              select adjustment_amount from public.monthly_finance_tuition_student_adjustments
+              where class_id = ${rate.class_id}::uuid and student_id = ${input.student_id!}::uuid
+                and year = ${year} and month = ${month} for update
+            `;
+            const adjustmentAmount = Number(adjustmentRows[0]?.adjustment_amount ?? 0);
             const dueRows = await tx<DueRow[]>`
               with service_sessions as (
                 select s.id, (s.scheduled_start_at at time zone 'Asia/Ho_Chi_Minh')::date as business_date
@@ -645,20 +732,26 @@ export function createMonthlyFinanceStore(sql: Sql = postgres(databaseUrl(), {
                 where class_tuition_rate_id = ${rate.id}::uuid
                   and student_id = ${input.student_id!}::uuid and archived_at is null
               )
-              select round(${Number(rate.session_fee)}::numeric
+              select greatest(0::numeric, round(${Number(rate.session_fee)}::numeric
                 * greatest(0, counts.eligible - least(counts.eligible, makeup.non_billable_count))
-                * (100 - ${discountPercent}) / 100)::bigint as amount_due,
+                * (100 - ${discountPercent}) / 100) + ${adjustmentAmount}::numeric)::bigint as amount_due,
                 paid.amount_paid
               from counts cross join makeup cross join paid
             `;
             due = dueRows[0];
           } else {
             const rateRows = await tx<RateRow[]>`
-              select id, class_id, student_id, monthly_fee from public.monthly_finance_student_rates
+              select id, class_id, student_id, year, month, monthly_fee from public.monthly_finance_student_rates
               where id = ${input.target_id!}::uuid for update
             `;
             rate = rateRows[0];
             if (!rate) throw codedError("TUITION_RATE_NOT_FOUND");
+            const adjustmentRows = await tx<{ adjustment_amount: string | number }[]>`
+              select adjustment_amount from public.monthly_finance_tuition_student_adjustments
+              where class_id = ${rate.class_id}::uuid and student_id = ${rate.student_id!}::uuid
+                and year = ${Number(rate.year)} and month = ${Number(rate.month)} for update
+            `;
+            const adjustmentAmount = Number(adjustmentRows[0]?.adjustment_amount ?? 0);
             const dueRows = await tx<DueRow[]>`
               with month_sessions as (
                 select s.id, (s.scheduled_start_at at time zone 'Asia/Ho_Chi_Minh')::date as business_date
@@ -691,8 +784,9 @@ export function createMonthlyFinanceStore(sql: Sql = postgres(databaseUrl(), {
                 from public.monthly_finance_entries
                 where student_rate_id = ${rate.id}::uuid and archived_at is null
               )
-              select case when counts.total = 0 then 0::bigint
-                else round(${Number(rate.monthly_fee)}::numeric * counts.eligible / counts.total)::bigint end as amount_due,
+              select greatest(0::numeric, (case when counts.total = 0 then 0::numeric
+                else round(${Number(rate.monthly_fee)}::numeric * counts.eligible / counts.total) end)
+                + ${adjustmentAmount}::numeric)::bigint as amount_due,
                 paid.amount_paid
               from counts cross join paid
             `;

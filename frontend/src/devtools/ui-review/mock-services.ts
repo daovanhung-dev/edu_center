@@ -44,6 +44,7 @@ const monthScheduleTemplates = new Map<string, any[]>()
 const monthlyStudentRateOverrides = new Map<string, number>()
 const monthlyClassTuitionRateOverrides = new Map<string, number>()
 const monthlyStudentDiscountOverrides = new Map<string, number>()
+const monthlyTuitionAdjustmentOverrides = new Map<string, { adjustment_amount: number; reason: string }>()
 const monthlyTuitionModeOverrides = new Map<string, 'POSTPAID' | 'PREPAID'>()
 const monthlyScheduleConfirmations = new Set<string>()
 const monthlyStaffRateOverrides = new Map<string, number>()
@@ -414,6 +415,12 @@ export async function getMonthlySummary(monthKey: string) {
       }]
     })
     : []
+  const studentTuitionAdjustments = [...monthlyTuitionAdjustmentOverrides.entries()]
+    .filter(([key]) => key.startsWith(`${monthKey}:`))
+    .map(([key, value]) => {
+      const [, class_id, student_id] = key.split(':')
+      return { class_id, student_id, ...value }
+    })
   const tuitionSettings = monthKey >= '2026-11'
     ? classIds.flatMap((class_id) => {
       const key = `${monthKey}:${class_id}`
@@ -439,7 +446,7 @@ export async function getMonthlySummary(monthKey: string) {
   const monthTimesheets = timesheets
     .filter((row) => monthSessions.some((session) => session.id === row.session_id))
     .map((row) => ({ session_id: row.session_id, staff_id: row.staff_id, status: row.status }))
-  return buildMonthlySummary(monthKey, monthSessions, rosterRows, monthMemberships, assignments, studentRates, staffRates, priorEntries, priorEntries, classTuitionRates, studentTuitionDiscounts, tuitionNextSessions, tuitionNextRosterRows, tuitionSettings, monthTimesheets)
+  return buildMonthlySummary(monthKey, monthSessions, rosterRows, monthMemberships, assignments, studentRates, staffRates, priorEntries, priorEntries, classTuitionRates, studentTuitionDiscounts, tuitionNextSessions, tuitionNextRosterRows, tuitionSettings, monthTimesheets, studentTuitionAdjustments)
 }
 export async function getMonthlyLearningSummary(monthKey: string) { return getMonthlySummary(monthKey) }
 export async function getMonthlyFinanceSummary(monthKey: string) { return getMonthlySummary(monthKey) }
@@ -518,6 +525,13 @@ export async function saveMonthlyStudentTuitionDiscount(input: any) {
   monthlyStudentDiscountOverrides.set(`${input.month_key}:${input.class_id}:${input.student_id}`, input.discount_percent)
   return { saved: true }
 }
+export async function saveMonthlyStudentTuitionAdjustment(input: { month_key: string; class_id: string; student_id: string; adjustment_amount: number; reason: string }) {
+  await query(true)
+  const key = `${input.month_key}:${input.class_id}:${input.student_id}`
+  if (input.adjustment_amount === 0) monthlyTuitionAdjustmentOverrides.delete(key)
+  else monthlyTuitionAdjustmentOverrides.set(key, { adjustment_amount: input.adjustment_amount, reason: input.reason })
+  return { saved: true }
+}
 export async function saveMonthlyTuitionCollectionMode(input: { month_key: string; class_id: string; collection_mode: 'POSTPAID' | 'PREPAID' }) {
   await query(true)
   const key = `${input.month_key}:${input.class_id}`
@@ -546,6 +560,11 @@ export async function applyMonthlyFinanceBatch(input: any) {
   }
   for (const row of input.student_discounts || []) {
     monthlyStudentDiscountOverrides.set(`${input.month_key}:${row.class_id}:${row.student_id}`, row.discount_percent)
+  }
+  for (const row of input.student_tuition_adjustments || []) {
+    const key = `${input.month_key}:${row.class_id}:${row.student_id}`
+    if (row.adjustment_amount === 0) monthlyTuitionAdjustmentOverrides.delete(key)
+    else monthlyTuitionAdjustmentOverrides.set(key, { adjustment_amount: row.adjustment_amount, reason: row.reason })
   }
   for (const row of input.collection_modes || []) {
     const key = `${input.month_key}:${row.class_id}`
@@ -591,7 +610,8 @@ export async function applyMonthlyFinanceBatch(input: any) {
   return {
     saved: true,
     saved_settings: (input.student_rates?.length || 0) + (input.class_tuition_rates?.length || 0)
-      + (input.student_discounts?.length || 0) + (input.collection_modes?.length || 0) + (input.staff_rates?.length || 0),
+      + (input.student_discounts?.length || 0) + (input.student_tuition_adjustments?.length || 0)
+      + (input.collection_modes?.length || 0) + (input.staff_rates?.length || 0),
     saved_payments: input.payments?.length || 0,
     payment_total: (input.payments || []).reduce((total: number, row: any) => total + row.amount, 0),
   }

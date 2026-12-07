@@ -204,8 +204,8 @@ function createTuitionRows(summary: MonthlySummary): { rows: ExportCell[][]; for
   rows.push([], ['CHI TIẾT THEO HỌC SINH'])
   rows.push([
     'Mã lớp', 'Lớp', 'Mã học sinh', 'Học sinh', 'Mô hình tính', 'Phương thức thu', 'Kỳ dịch vụ', 'Trạng thái',
-    'Học phí/tháng', 'Giá/buổi', 'Giảm giá', 'Buổi đủ điều kiện', 'Buổi tính phí', 'Buổi được bù', 'Tổng buổi',
-    'Phải thu', 'Đã thu', 'Còn lại',
+    'Học phí/tháng', 'Giá/buổi', 'Giảm giá', 'Phụ thu/giảm (VND)', 'Lý do', 'Buổi đủ điều kiện', 'Buổi tính phí',
+    'Buổi được bù', 'Tổng buổi', 'Phải thu', 'Đã thu', 'Còn lại',
   ])
   for (const fee of summary.studentFees) {
     const row = rows.length
@@ -213,11 +213,11 @@ function createTuitionRows(summary: MonthlySummary): { rows: ExportCell[][]; for
       fee.classCode || '', fee.className, fee.studentCode || '', fee.studentName,
       fee.billingModel === 'CLASS_SESSION' ? 'Theo buổi' : 'Theo tháng', collectionModeLabel(fee.collectionMode),
       fee.serviceMonthKey, fee.isProvisional ? 'Tạm tính' : 'Đã chốt', fee.monthlyFee, fee.sessionFee,
-      fee.discountPercent / 100, fee.eligibleSessionCount, fee.billableSessionCount, fee.makeupSessionCount,
-      fee.totalSessionCount, fee.amountDue, fee.amountPaid, fee.balance,
+      fee.discountPercent / 100, fee.adjustmentAmount, fee.adjustmentReason || '', fee.eligibleSessionCount,
+      fee.billableSessionCount, fee.makeupSessionCount, fee.totalSessionCount, fee.amountDue, fee.amountPaid, fee.balance,
     ])
     formats.push({ row, column: 10, numberFormat: PERCENT_FORMAT })
-    for (const column of [8, 9, 15, 16, 17]) formats.push({ row, column, numberFormat: CURRENCY_FORMAT })
+    for (const column of [8, 9, 11, 17, 18, 19]) formats.push({ row, column, numberFormat: CURRENCY_FORMAT })
   }
   return { rows, formats }
 }
@@ -283,7 +283,7 @@ function createEstimateRows(summary: MonthlySummary): { rows: ExportCell[][]; fo
     ['Ghi chú', 'Dự báo học phí và lương dùng lịch buổi cùng mức giá hiện có. Thu/chi thủ công lấy theo tháng giao dịch. Không cộng lại giao dịch thu học phí hoặc trả lương.'],
     [],
     ['CHI TIẾT HỌC PHÍ DỰ KIẾN'],
-    ['Kỳ dịch vụ', 'Mã lớp', 'Lớp', 'Mã học sinh', 'Học sinh', 'Phương thức thu', 'Buổi đủ điều kiện', 'Buổi tính phí', 'Buổi được bù', 'Học phí/tháng', 'Giá/buổi', 'Giảm giá', 'Tạm tính', 'Trạng thái'],
+    ['Kỳ dịch vụ', 'Mã lớp', 'Lớp', 'Mã học sinh', 'Học sinh', 'Phương thức thu', 'Buổi đủ điều kiện', 'Buổi tính phí', 'Buổi được bù', 'Học phí/tháng', 'Giá/buổi', 'Giảm giá', 'Phụ thu/giảm (VND)', 'Lý do', 'Tạm tính', 'Trạng thái'],
   ]
   const formats: CellFormat[] = []
   rows.forEach((row, rowIndex) => {
@@ -296,11 +296,11 @@ function createEstimateRows(summary: MonthlySummary): { rows: ExportCell[][]; fo
     rows.push([
       fee.serviceMonthKey, fee.classCode || '', fee.className, fee.studentCode || '', fee.studentName,
       collectionModeLabel(fee.collectionMode), fee.eligibleSessionCount, fee.billableSessionCount, fee.makeupSessionCount,
-      fee.monthlyFee, fee.sessionFee, fee.discountPercent / 100, fee.amount,
+      fee.monthlyFee, fee.sessionFee, fee.discountPercent / 100, fee.adjustmentAmount, fee.adjustmentReason || '', fee.amount,
       fee.amount === null ? 'Thiếu mức học phí' : fee.isProvisional ? 'Lịch thu trước chưa chốt' : 'Dự kiến',
     ])
     formats.push({ row, column: 11, numberFormat: PERCENT_FORMAT })
-    for (const column of [9, 10, 12]) formats.push({ row, column, numberFormat: CURRENCY_FORMAT })
+    for (const column of [9, 10, 12, 14]) formats.push({ row, column, numberFormat: CURRENCY_FORMAT })
   }
 
   rows.push([], ['CHI TIẾT LƯƠNG DỰ KIẾN'])
@@ -361,6 +361,67 @@ export function monthlySummaryExportFilename(monthKey: string): string {
   return `tong-ket-thang-${monthKey}.xlsx`
 }
 
+function createClassTuitionRows(summary: MonthlySummary, classId: string): { rows: ExportCell[][]; formats: CellFormat[]; classCode: string } {
+  const classRow = summary.tuitionClasses.find((row) => row.id === classId)
+  if (!classRow) throw new Error('Không tìm thấy lớp trong báo cáo học phí đã tải.')
+  const studentRows = summary.studentFees.filter((row) => row.classId === classId)
+  const billingModel = summary.monthKey >= '2026-11' ? 'Theo buổi' : 'Theo tháng'
+  const scheduleIsProvisional = classRow.collectionMode === 'PREPAID' && !classRow.scheduleConfirmed
+  const rows: ExportCell[][] = [
+    ['BÁO CÁO HỌC PHÍ THEO LỚP'],
+    ['Mã lớp', classRow.code || ''],
+    ['Lớp', classRow.name],
+    ['Tháng tính học phí', summary.monthKey],
+    ['Mô hình tính', billingModel],
+    ['Phương thức thu', collectionModeLabel(classRow.collectionMode)],
+    ['Kỳ dịch vụ', classRow.serviceMonthKey],
+    ['Số học sinh hoạt động', classRow.activeStudentCount],
+    ['Số buổi dịch vụ', classRow.sessionCount],
+    ['Giá mỗi buổi', billingModel === 'Theo buổi' ? classRow.sessionFee : null],
+    ['Lịch thu trước', scheduleIsProvisional ? 'Chưa chốt' : classRow.collectionMode === 'PREPAID' ? 'Đã chốt' : 'Không áp dụng'],
+    ['Tạm tính thu trước', scheduleIsProvisional ? classRow.provisionalAmount : null],
+    ['Phải thu', classRow.amountDue],
+    ['Đã thu', classRow.amountPaid],
+    ['Còn lại', classRow.balance],
+    [],
+    ['CHI TIẾT THEO HỌC SINH'],
+    [
+      'Mã học sinh', 'Học sinh', 'Mô hình tính', 'Phương thức thu', 'Kỳ dịch vụ', 'Học phí/tháng',
+      'Giá/buổi', 'Giảm giá', 'Phụ thu/giảm (VND)', 'Lý do', 'Buổi đủ điều kiện', 'Buổi tính phí',
+      'Buổi được bù', 'Tổng buổi', 'Phải thu', 'Đã thu', 'Còn lại', 'Trạng thái',
+    ],
+  ]
+  const formats: CellFormat[] = []
+  for (const row of [9, 11, 12, 13, 14]) formats.push({ row, column: 1, numberFormat: CURRENCY_FORMAT })
+  for (const fee of studentRows) {
+    const row = rows.length
+    rows.push([
+      fee.studentCode || '', fee.studentName, fee.billingModel === 'CLASS_SESSION' ? 'Theo buổi' : 'Theo tháng',
+      collectionModeLabel(fee.collectionMode), fee.serviceMonthKey, fee.monthlyFee, fee.sessionFee,
+      fee.discountPercent / 100, fee.adjustmentAmount, fee.adjustmentReason || '', fee.eligibleSessionCount,
+      fee.billableSessionCount, fee.makeupSessionCount, fee.totalSessionCount, fee.amountDue, fee.amountPaid,
+      fee.balance, fee.isProvisional ? 'Tạm tính, lịch chưa chốt' : 'Đã chốt',
+    ])
+    formats.push({ row, column: 7, numberFormat: PERCENT_FORMAT })
+    for (const column of [5, 6, 8, 14, 15, 16]) formats.push({ row, column, numberFormat: CURRENCY_FORMAT })
+  }
+  return { rows, formats, classCode: classRow.code || classRow.name }
+}
+
+export function monthlyClassTuitionExportFilename(classCode: string, monthKey: string): string {
+  const safeClassCode = classCode.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/giu, 'd')
+    .toLocaleLowerCase('vi').replace(/[^a-z0-9]+/gu, '-').replace(/^-|-$/gu, '') || 'lop'
+  return `hoc-phi-lop-${safeClassCode}-${monthKey}.xlsx`
+}
+
+export function buildMonthlyClassTuitionWorkbook(summary: MonthlySummary, classId: string, xlsx: typeof import('xlsx')): import('xlsx').WorkBook {
+  const detail = createClassTuitionRows(summary, classId)
+  const workbook = xlsx.utils.book_new()
+  addWorksheet(xlsx, workbook, 'Học phí', detail.rows, [18, 30, 18, 18, 16, 18, 18, 14, 22, 40, 18, 18, 16, 16, 20, 20, 20, 28], detail.formats)
+  workbook.Props = { Title: `Học phí lớp ${detail.classCode} tháng ${summary.monthKey}`, Subject: 'Báo cáo học phí theo lớp HVC_EDU' }
+  return workbook
+}
+
 export function buildMonthlySummaryWorkbook(summary: MonthlySummary, xlsx: typeof import('xlsx')): import('xlsx').WorkBook {
   const workbook = xlsx.utils.book_new()
   const overview = createOverview(summary)
@@ -370,13 +431,13 @@ export function buildMonthlySummaryWorkbook(summary: MonthlySummary, xlsx: typeo
   const students = createStudentRows(summary)
   addWorksheet(xlsx, workbook, 'Theo học sinh', students.rows, [18, 30, 28, 16, 12, 12, 12, 12, 20, 16, 16, 22, 22, 18, 18], students.formats)
   const tuition = createTuitionRows(summary)
-  addWorksheet(xlsx, workbook, 'Học phí', tuition.rows, [18, 30, 18, 16, 20, 20, 16, 16, 20, 18, 18, 20, 20, 20, 16, 20, 20, 20], tuition.formats)
+  addWorksheet(xlsx, workbook, 'Học phí', tuition.rows, [18, 30, 18, 16, 20, 20, 16, 16, 20, 18, 18, 20, 38, 18, 18, 16, 16, 20, 20, 20], tuition.formats)
   const staff = createStaffRows(summary)
   addWorksheet(xlsx, workbook, 'Lương', staff.rows, [18, 30, 18, 30, 18, 20, 20, 20, 20, 24], staff.formats)
   const cashFlow = createCashFlowRows(summary)
   addWorksheet(xlsx, workbook, 'Thu chi khác', cashFlow.rows, [16, 14, 22, 24, 40, 30, 30, 30, 20, 20], cashFlow.formats)
   const estimate = createEstimateRows(summary)
-  addWorksheet(xlsx, workbook, 'Tạm tính', estimate.rows, [16, 18, 30, 18, 28, 20, 20, 18, 18, 20, 18, 14, 20, 26], estimate.formats)
+  addWorksheet(xlsx, workbook, 'Tạm tính', estimate.rows, [16, 18, 30, 18, 28, 20, 20, 18, 18, 20, 18, 14, 22, 40, 20, 26], estimate.formats)
   workbook.Props = { Title: `Tổng kết tháng ${summary.monthKey}`, Subject: 'Báo cáo tổng kết HVC_EDU' }
   return workbook
 }
@@ -385,4 +446,12 @@ export async function downloadMonthlySummaryWorkbook(summary: MonthlySummary): P
   const xlsx = await import('xlsx')
   const workbook = buildMonthlySummaryWorkbook(summary, xlsx)
   xlsx.writeFileXLSX(workbook, monthlySummaryExportFilename(summary.monthKey))
+}
+
+export async function downloadMonthlyClassTuitionWorkbook(summary: MonthlySummary, classId: string): Promise<void> {
+  const xlsx = await import('xlsx')
+  const workbook = buildMonthlyClassTuitionWorkbook(summary, classId, xlsx)
+  const classRow = summary.tuitionClasses.find((row) => row.id === classId)
+  if (!classRow) throw new Error('Không tìm thấy lớp trong báo cáo học phí đã tải.')
+  xlsx.writeFileXLSX(workbook, monthlyClassTuitionExportFilename(classRow.code || classRow.name, summary.monthKey))
 }

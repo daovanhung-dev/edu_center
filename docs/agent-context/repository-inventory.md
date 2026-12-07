@@ -96,7 +96,6 @@
 | frontend/src/modules/admin/components/bulk-password-reset.types.ts | Frontend / Admin | TypeScript | Kiểu input/kết quả cho luồng reset mật khẩu hàng loạt. |
 | frontend/src/modules/admin/components/BulkPasswordResetModal.vue | Frontend / Admin | Vue SFC | Giao diện xác nhận và thu thập lựa chọn reset mật khẩu hàng loạt. |
 | frontend/src/modules/admin/components/CompletedSessionAttendanceEditor.vue | Frontend / Admin | Vue SFC | Component luồng Admin: Completed Session Attendance Editor. |
-| frontend/src/modules/admin/components/MonthlyTuitionAuditModal.vue | Frontend / Admin | Vue SFC | Component luồng Admin: Monthly Tuition Audit Modal. |
 | frontend/src/modules/admin/components/RoomRentalModal.vue | Frontend / Admin | Vue SFC | Component luồng Admin: Room Rental Modal. |
 | frontend/src/modules/admin/components/StudentQuickEnrollmentModal.test.ts | Frontend / Admin | TypeScript | Test hồi quy cho Student Quick Enrollment Modal trong cùng thư mục; xem file source cạnh bên để biết phạm vi chính xác. |
 | frontend/src/modules/admin/components/StudentQuickEnrollmentModal.vue | Frontend / Admin | Vue SFC | Component luồng Admin: Student Quick Enrollment Modal. |
@@ -397,6 +396,7 @@
 | supabase/migrations/0072_monthly_tuition_collection_modes.sql | Supabase / migrations | SQL | Migration schema; đọc toàn bộ thay đổi và migration sau này có thể thay thế object. |
 | supabase/migrations/0073_timesheet_monthly_sync_index.sql | Supabase / migrations | SQL | Migration schema; đọc toàn bộ thay đổi và migration sau này có thể thay thế object. |
 | supabase/migrations/0074_admin_session_roster_edge_function.sql | Supabase / migrations | SQL | Migration schema; đọc toàn bộ thay đổi và migration sau này có thể thay thế object. |
+| supabase/migrations/0075_monthly_tuition_student_adjustments.sql | Supabase / migrations | SQL | Migration schema; đọc toàn bộ thay đổi và migration sau này có thể thay thế object. |
 | supabase/seed.sql | Supabase / cấu hình và seed | SQL | Seed cho database local; không dùng làm căn cứ dữ liệu production. |
 | supabase/tests/admin_monthly_session_planning.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra admin monthly session planning bằng fixture database cô lập. |
 | supabase/tests/admin_session_attendance_timesheets.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra admin session attendance timesheets bằng fixture database cô lập. |

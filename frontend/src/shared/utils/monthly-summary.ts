@@ -103,6 +103,13 @@ export interface MonthlySummaryStudentTuitionDiscount {
   discount_percent: number | string
 }
 
+export interface MonthlySummaryStudentTuitionAdjustment {
+  class_id: string
+  student_id: string
+  adjustment_amount: number | string
+  reason: string
+}
+
 export interface MonthlySummaryStaffRate {
   id: string
   class_id: string
@@ -146,6 +153,8 @@ export interface MonthlySummaryStudentFee {
   monthlyFee: number | null
   sessionFee: number | null
   discountPercent: number
+  adjustmentAmount: number
+  adjustmentReason: string | null
   eligibleSessionCount: number
   billableSessionCount: number
   makeupSessionCount: number
@@ -170,6 +179,8 @@ export interface MonthlySummaryTuitionEstimate {
   monthlyFee: number | null
   sessionFee: number | null
   discountPercent: number
+  adjustmentAmount: number
+  adjustmentReason: string | null
   eligibleSessionCount: number
   billableSessionCount: number
   makeupSessionCount: number
@@ -399,6 +410,7 @@ export function buildMonthlySummary(
   tuitionNextRosterRows: readonly MonthlySummaryRosterRow[] = [],
   tuitionSettings: readonly MonthlySummaryTuitionClassSetting[] = [],
   timesheets: readonly MonthlySummaryTimesheet[] = [],
+  tuitionAdjustments: readonly MonthlySummaryStudentTuitionAdjustment[] = [],
 ): MonthlySummary {
   const sessionCounts = emptyCounts(SESSION_STATUSES)
   const attendanceCounts = emptyCounts(ATTENDANCE_STATUSES)
@@ -605,6 +617,10 @@ export function buildMonthlySummary(
     : sessions.filter((session) => session.status !== 'CANCELLED')
   const eligibleFutureSessions = tuitionNextSessions.filter((session) => session.status !== 'CANCELLED')
   const settingByClass = new Map(tuitionSettings.map((setting) => [setting.class_id, setting]))
+  const adjustmentByStudentKey = new Map(tuitionAdjustments.map((adjustment) => [
+    `${adjustment.class_id}:${adjustment.student_id}`,
+    adjustment,
+  ]))
   const tuitionClassIds = new Set<string>([
     ...memberships.map((membership) => membership.class_id),
     ...sessions.map((session) => session.class_id),
@@ -649,6 +665,10 @@ export function buildMonthlySummary(
       const discountPercent = usesClassSessionTuition
         ? (discountByStudentKey.get(`${classId}:${studentId}`) ?? 0)
         : 0
+      const tuitionAdjustment = adjustmentByStudentKey.get(`${classId}:${studentId}`)
+      const adjustmentAmount = Number(tuitionAdjustment?.adjustment_amount ?? 0)
+      if (!Number.isSafeInteger(adjustmentAmount)) throw new RangeError('Tuition adjustment exceeds the safe VND range')
+      const adjustmentReason = tuitionAdjustment?.reason ?? null
       let makeupSessionCount = 0
       if (isPrepaid) {
         const excusedSessionIds = new Set<string>()
@@ -671,7 +691,7 @@ export function buildMonthlySummary(
       const monthlyFee = monthlyRate ? Number(monthlyRate.monthly_fee) : null
       const sessionFee = classTuitionRate ? Number(classTuitionRate.session_fee) : null
       const forecastBillableSessionCount = Math.max(0, forecastSessionIds.size - makeupSessionCount)
-      const forecastAmount = usesClassSessionTuition
+      const forecastBaseAmount = usesClassSessionTuition
         ? sessionFee === null
           ? null
           : calculateDiscountedSessionTuition(sessionFee, forecastBillableSessionCount, discountPercent)
@@ -681,7 +701,8 @@ export function buildMonthlySummary(
               const classSessions = sessions.filter((session) => session.class_id === classId && session.status !== 'CANCELLED')
               return classSessions.length ? Math.round(monthlyFee * forecastSessionIds.size / classSessions.length) : 0
             })()
-      const amountDue = usesClassSessionTuition
+      const forecastAmount = forecastBaseAmount === null ? null : Math.max(0, forecastBaseAmount + adjustmentAmount)
+      const baseAmountDue = usesClassSessionTuition
         ? sessionFee === null
           ? null
           : calculateDiscountedSessionTuition(sessionFee, billableSessionCount, discountPercent)
@@ -692,6 +713,7 @@ export function buildMonthlySummary(
               const eligibleCount = getQualifyingStudentSessions(classId, studentId, classSessions, rosterRows, 'ANY_NOT_CANCELLED').size
               return classSessions.length ? Math.round(monthlyFee * eligibleCount / classSessions.length) : 0
             })()
+      const amountDue = baseAmountDue === null ? null : Math.max(0, baseAmountDue + adjustmentAmount)
       const rateId = usesClassSessionTuition ? classTuitionRate?.id ?? null : monthlyRate?.id ?? null
       const amountPaid = countPayments(paymentEntries, rateId, 'TUITION', usesClassSessionTuition ? 'CLASS_SESSION' : 'MONTHLY', studentId)
       const scheduleConfirmed = !isPrepaid || Boolean(settingByClass.get(classId)?.schedule_confirmed_at)
@@ -714,6 +736,8 @@ export function buildMonthlySummary(
           monthlyFee,
           sessionFee,
           discountPercent,
+          adjustmentAmount,
+          adjustmentReason,
           eligibleSessionCount: forecastSessionIds.size,
           billableSessionCount: forecastBillableSessionCount,
           makeupSessionCount,
@@ -737,6 +761,8 @@ export function buildMonthlySummary(
         monthlyFee,
         sessionFee,
         discountPercent,
+        adjustmentAmount,
+        adjustmentReason,
         eligibleSessionCount: studentSessionIds.size,
         billableSessionCount,
         makeupSessionCount,

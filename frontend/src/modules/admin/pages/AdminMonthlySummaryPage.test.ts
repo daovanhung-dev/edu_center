@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   getMonthlyLearningSummary: vi.fn(),
   getMonthlyFinanceSummary: vi.fn(),
   getMonthlySummary: vi.fn(),
+  downloadMonthlyClassTuitionWorkbook: vi.fn(),
   downloadMonthlySummaryWorkbook: vi.fn(),
   applyMonthlyFinanceBatch: vi.fn(),
   copyPreviousMonthlyFinanceRates: vi.fn(),
@@ -26,6 +27,7 @@ vi.mock('@/services/data-queries', () => ({
   getMonthlySummary: mocks.getMonthlySummary,
 }))
 vi.mock('@/modules/admin/utils/monthly-summary-export', () => ({
+  downloadMonthlyClassTuitionWorkbook: mocks.downloadMonthlyClassTuitionWorkbook,
   downloadMonthlySummaryWorkbook: mocks.downloadMonthlySummaryWorkbook,
 }))
 vi.mock('@/modules/admin/utils/monthly-staff-pay-export', () => ({
@@ -81,12 +83,14 @@ function summary(monthKey = '2026-11', overrides: Partial<MonthlySummary> = {}):
       billingModel: 'CLASS_SESSION', collectionMode: 'POSTPAID', serviceMonthKey: monthKey, isProvisional: false,
       rateId: 'qa-rate-tuition', classId: 'qa-class-1', classCode: 'QA-MATH', className: 'QA Toán 5A',
       studentId: 'qa-student-1', studentCode: 'QA-S-001', studentName: 'QA An', monthlyFee: null, sessionFee: 250000, discountPercent: 10,
+      adjustmentAmount: 0, adjustmentReason: null,
       eligibleSessionCount: 4, billableSessionCount: 4, makeupSessionCount: 0, totalSessionCount: 4, amountDue: 900000, amountPaid: 250000, balance: 650000,
     }],
     tuitionEstimates: [{
       billingModel: 'CLASS_SESSION', collectionMode: 'POSTPAID', serviceMonthKey: monthKey, isProvisional: false, scheduleConfirmed: true,
       classId: 'qa-class-1', classCode: 'QA-MATH', className: 'QA Toán 5A', studentId: 'qa-student-1', studentCode: 'QA-S-001', studentName: 'QA An',
-      monthlyFee: null, sessionFee: 250000, discountPercent: 10, eligibleSessionCount: 4, billableSessionCount: 4,
+      monthlyFee: null, sessionFee: 250000, discountPercent: 10, adjustmentAmount: 0, adjustmentReason: null,
+      eligibleSessionCount: 4, billableSessionCount: 4,
       makeupSessionCount: 0, totalSessionCount: 4, amount: 900000,
     }],
     staffPays: [{

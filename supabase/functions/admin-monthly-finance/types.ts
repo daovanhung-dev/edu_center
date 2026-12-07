@@ -15,6 +15,7 @@ export interface MonthlyFinanceInput {
     | "save_student_rate"
     | "save_class_tuition_rate"
     | "save_student_tuition_discount"
+    | "save_student_tuition_adjustment"
     | "save_tuition_collection_mode"
     | "confirm_prepaid_schedule"
     | "save_staff_rate"
@@ -30,6 +31,7 @@ export interface MonthlyFinanceInput {
   monthly_fee?: number;
   session_fee?: number;
   discount_percent?: number;
+  adjustment_amount?: number;
   collection_mode?: "POSTPAID" | "PREPAID";
   target_type?: "TUITION" | "STAFF";
   target_id?: string;
@@ -46,6 +48,7 @@ export interface MonthlyFinanceInput {
   student_rates?: Array<{ class_id: string; student_id: string; monthly_fee: number }>;
   class_tuition_rates?: Array<{ class_id: string; session_fee: number }>;
   student_discounts?: Array<{ class_id: string; student_id: string; discount_percent: number }>;
+  student_tuition_adjustments?: Array<{ class_id: string; student_id: string; adjustment_amount: number; reason: string }>;
   collection_modes?: Array<{ class_id: string; collection_mode: "POSTPAID" | "PREPAID" }>;
   staff_rates?: Array<{ class_id: string; staff_id: string; session_fee: number }>;
   payments?: MonthlyFinanceBatchPayment[];

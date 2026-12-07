@@ -43,13 +43,14 @@ const summary: MonthlySummary = {
     billingModel: 'CLASS_SESSION', collectionMode: 'PREPAID', serviceMonthKey: '2026-12', isProvisional: true,
     rateId: 'qa-rate-class', classId: 'qa-class-1', classCode: 'QA-MATH', className: 'QA Toán 5A',
     studentId: 'qa-student-1', studentCode: 'QA-S-001', studentName: 'QA An', monthlyFee: null,
-    sessionFee: 250000, discountPercent: 10, eligibleSessionCount: 4, billableSessionCount: 3,
+    sessionFee: 250000, discountPercent: 10, adjustmentAmount: 0, adjustmentReason: null, eligibleSessionCount: 4, billableSessionCount: 3,
     makeupSessionCount: 1, totalSessionCount: 4, amountDue: 750000, amountPaid: 0, balance: null,
   }],
   tuitionEstimates: [{
     billingModel: 'CLASS_SESSION', collectionMode: 'PREPAID', serviceMonthKey: '2026-12', isProvisional: true, scheduleConfirmed: false,
     classId: 'qa-class-1', classCode: 'QA-MATH', className: 'QA Toán 5A', studentId: 'qa-student-1', studentCode: 'QA-S-001', studentName: 'QA An',
-    monthlyFee: null, sessionFee: 250000, discountPercent: 10, eligibleSessionCount: 4, billableSessionCount: 3,
+    monthlyFee: null, sessionFee: 250000, discountPercent: 10, adjustmentAmount: 0, adjustmentReason: null,
+    eligibleSessionCount: 4, billableSessionCount: 3,
     makeupSessionCount: 1, totalSessionCount: 4, amount: 675000,
   }],
   staffPays: [{

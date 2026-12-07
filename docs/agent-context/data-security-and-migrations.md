@@ -36,7 +36,7 @@ Import assessment có thể giữ hàng nguồn kể cả khi chưa có attendan
 
 ## Lịch sử migration trong repo
 
-Migration phải được đọc theo thứ tự và kiểm tra migration sau có `CREATE OR REPLACE`, revoke/grant hoặc thay đổi cùng object. Các RPC trong phần này là lịch sử schema/implementation legacy; không tạo hoặc gọi chúng cho thay đổi mới. Hiện repo có `0001–0074`:
+Migration phải được đọc theo thứ tự và kiểm tra migration sau có `CREATE OR REPLACE`, revoke/grant hoặc thay đổi cùng object. Các RPC trong phần này là lịch sử schema/implementation legacy; không tạo hoặc gọi chúng cho thay đổi mới. Hiện repo có `0001–0075`:
 
 - `0001–0006`: extension, enum, Auth/profile, RBAC, hồ sơ student/staff và danh mục học thuật/lớp.
 - `0007–0019`: mô hình ClassMonth/session/attendance/timesheet và các bảng tài chính/notification/audit/function/RLS/index/seed của giai đoạn đầu. Phần tháng và tài chính hiện là lịch sử hoặc bị khóa khỏi app.
@@ -69,6 +69,7 @@ Migration phải được đọc theo thứ tự và kiểm tra migration sau c�
 - `0072`: thêm loại thu sau/thu trước và xác nhận lịch theo lớp/kỳ; RLS chỉ đọc qua `ACADEMIC_VIEW`, Edge Function `admin-monthly-finance` ghi và audit. Trigger nội bộ tự xóa xác nhận khi session, roster, membership, attendance nguồn hoặc trạng thái học sinh ảnh hưởng cách tính đổi.
 - `0073`: thêm partial index cho `sessions.scheduled_start_at` trên buổi `COMPLETED`, hỗ trợ lọc buổi theo tháng khi tổng hợp/đồng bộ timesheet; không thay đổi dữ liệu hay quyền.
 - `0074`: thu hồi quyền gọi RPC roster legacy; thao tác sửa/đồng bộ roster của Admin chạy qua `admin-session-roster`, giới hạn buổi `SCHEDULED` chưa bắt đầu và ghi dữ liệu nguyên tử/audit.
+- `0075`: thêm phụ thu/giảm học phí có dấu và lý do theo học sinh/lớp/tháng; chỉ đọc qua RLS `ACADEMIC_VIEW`, ghi/xóa qua `admin-monthly-finance` cùng audit. Khoản phụ thu/giảm không thay đổi giao dịch đã ghi.
 
 Không sửa, xóa hoặc đổi số migration đã có thể chạy ở môi trường khác. Thay đổi schema bằng migration tiếp theo. Migration production cần nằm trong phạm vi công việc và phải kiểm tra target/backup/migration history trực tiếp; local test không cần áp vào production.
 

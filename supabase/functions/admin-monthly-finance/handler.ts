@@ -17,6 +17,7 @@ export interface MonthlyFinanceStore {
   saveStudentRate(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   saveClassTuitionRate(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   saveStudentTuitionDiscount(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
+  saveStudentTuitionAdjustment(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   saveTuitionCollectionMode(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   confirmPrepaidSchedule(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
   saveStaffRate(input: MonthlyFinanceInput, actorUserId: string): Promise<MonthlyFinanceResult>;
@@ -76,6 +77,11 @@ function requireAmount(value: unknown, allowZero = false): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < (allowZero ? 0 : 1)) {
     throw codedError("INVALID_INPUT");
   }
+  return value;
+}
+
+function requireSignedAmount(value: unknown): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value)) throw codedError("INVALID_INPUT");
   return value;
 }
 
@@ -163,6 +169,17 @@ function normalizeOperation(input: MonthlyFinanceInput): MonthlyFinanceInput {
         student_id: requireUuid(input.student_id),
         discount_percent: requireDiscountPercent(input.discount_percent),
       };
+    case "save_student_tuition_adjustment": {
+      const adjustmentAmount = requireSignedAmount(input.adjustment_amount);
+      return {
+        operation: input.operation,
+        month_key: requireMonth(input.month_key),
+        class_id: requireUuid(input.class_id),
+        student_id: requireUuid(input.student_id),
+        adjustment_amount: adjustmentAmount,
+        reason: optionalText(input.reason, 500, adjustmentAmount !== 0) ?? "",
+      };
+    }
     case "save_tuition_collection_mode":
       if (typeof input.collection_mode !== "string"
         || !TUITION_COLLECTION_MODES.includes(input.collection_mode as typeof TUITION_COLLECTION_MODES[number])) {
@@ -211,6 +228,16 @@ function normalizeOperation(input: MonthlyFinanceInput): MonthlyFinanceInput {
           discount_percent: requireDiscountPercent(row.discount_percent),
         };
       });
+      const studentTuitionAdjustments = batchRows(input.student_tuition_adjustments, (value) => {
+        const row = requireBatchObject(value);
+        const adjustmentAmount = requireSignedAmount(row.adjustment_amount);
+        return {
+          class_id: requireUuid(row.class_id),
+          student_id: requireUuid(row.student_id),
+          adjustment_amount: adjustmentAmount,
+          reason: optionalText(row.reason, 500, adjustmentAmount !== 0) ?? "",
+        };
+      });
       const collectionModes = batchRows(input.collection_modes, (value) => {
         const row = requireBatchObject(value);
         if (typeof row.collection_mode !== "string"
@@ -240,11 +267,11 @@ function normalizeOperation(input: MonthlyFinanceInput): MonthlyFinanceInput {
         };
       });
       const operationCount = studentRates.length + classTuitionRates.length + studentDiscounts.length
-        + collectionModes.length + staffRates.length + payments.length;
+        + studentTuitionAdjustments.length + collectionModes.length + staffRates.length + payments.length;
       if (operationCount < 1 || operationCount > MAX_BATCH_OPERATIONS) throw codedError("INVALID_INPUT");
 
       if (input.scope === "STAFF") {
-        if (studentRates.length || classTuitionRates.length || studentDiscounts.length || collectionModes.length
+        if (studentRates.length || classTuitionRates.length || studentDiscounts.length || studentTuitionAdjustments.length || collectionModes.length
           || payments.some((row) => !row.staff_id || row.student_id !== undefined)) throw codedError("INVALID_INPUT");
       } else if (monthKey < SESSION_TUITION_START_MONTH) {
         if (classTuitionRates.length || studentDiscounts.length || collectionModes.length || staffRates.length
@@ -256,6 +283,7 @@ function normalizeOperation(input: MonthlyFinanceInput): MonthlyFinanceInput {
       assertUniqueBatchRows(studentRates, (row) => `${row.class_id}:${row.student_id}`);
       assertUniqueBatchRows(classTuitionRates, (row) => row.class_id);
       assertUniqueBatchRows(studentDiscounts, (row) => `${row.class_id}:${row.student_id}`);
+      assertUniqueBatchRows(studentTuitionAdjustments, (row) => `${row.class_id}:${row.student_id}`);
       assertUniqueBatchRows(collectionModes, (row) => row.class_id);
       assertUniqueBatchRows(staffRates, (row) => `${row.class_id}:${row.staff_id}`);
       assertUniqueBatchRows(payments, (row) => input.scope === "STAFF"
@@ -271,6 +299,7 @@ function normalizeOperation(input: MonthlyFinanceInput): MonthlyFinanceInput {
         student_rates: studentRates,
         class_tuition_rates: classTuitionRates,
         student_discounts: studentDiscounts,
+        student_tuition_adjustments: studentTuitionAdjustments,
         collection_modes: collectionModes,
         staff_rates: staffRates,
         payments,
@@ -382,6 +411,9 @@ export function createMonthlyFinanceHandler(dependencies: MonthlyFinanceDependen
           break;
         case "save_student_tuition_discount":
           result = await store.saveStudentTuitionDiscount(input, caller.user.id);
+          break;
+        case "save_student_tuition_adjustment":
+          result = await store.saveStudentTuitionAdjustment(input, caller.user.id);
           break;
         case "save_tuition_collection_mode":
           result = await store.saveTuitionCollectionMode(input, caller.user.id);
