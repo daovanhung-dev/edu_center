@@ -37,14 +37,15 @@ function fakeSql(options: FakeOptions = {}) {
     if (sql.includes("select id, class_id, year, month, session_fee from public.monthly_finance_tuition_class_rates")) {
       return [{ id: QA_RATE, class_id: QA_CLASS, year: 2026, month: 11, session_fee: 101 }];
     }
-    if (sql.includes("select id, class_id, student_id, monthly_fee from public.monthly_finance_student_rates")) {
-      return [{ id: QA_RATE, class_id: QA_CLASS, student_id: QA_STUDENT, monthly_fee: 900 }];
+    if (sql.includes("select id, class_id, student_id, year, month, monthly_fee from public.monthly_finance_student_rates")) {
+      return [{ id: QA_RATE, class_id: QA_CLASS, student_id: QA_STUDENT, year: 2026, month: 11, monthly_fee: 900 }];
     }
     if (sql.includes("select collection_mode, schedule_confirmed_at")) return [{ collection_mode: mode, schedule_confirmed_at: confirmedAt }];
     if (sql.includes("select schedule_confirmed_at")) return [{ schedule_confirmed_at: confirmedAt }];
     if (sql.includes("select id from public.class_memberships")) return [{ id: "f0720000-0000-0000-0000-000000000701" }];
     if (sql.includes("select id from public.students")) return [{ id: QA_STUDENT }];
     if (sql.includes("select discount_percent from public.monthly_finance_tuition_student_discounts")) return [{ discount_percent: 50 }];
+    if (sql.includes("select adjustment_amount from public.monthly_finance_tuition_student_adjustments")) return [];
     if (sql.includes("with service_sessions as")) return [{ amount_due: options.amountDue ?? 51, amount_paid: options.amountPaid ?? 0 }];
     if (sql.includes("with month_sessions as")) return [{ amount_due: options.amountDue ?? 100, amount_paid: options.amountPaid ?? 0 }];
     if (sql.includes("select exists ( select 1 from public.monthly_finance_entries entry")) return [{ exists: options.paymentExists ?? false }];

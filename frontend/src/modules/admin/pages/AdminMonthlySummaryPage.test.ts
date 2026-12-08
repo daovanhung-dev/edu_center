@@ -319,6 +319,7 @@ describe('AdminMonthlySummaryPage child screens', () => {
       month_key: '2026-11', scope: 'TUITION',
       class_tuition_rates: [{ class_id: 'qa-class-1', session_fee: 280000 }],
       student_discounts: [{ class_id: 'qa-class-1', student_id: 'qa-student-1', discount_percent: 35 }],
+      student_tuition_adjustments: [],
       collection_modes: [],
       payments: [{ class_id: 'qa-class-1', student_id: 'qa-student-1', amount: 100000 }],
       transaction_date: '2026-11-01', payment_method: 'CASH',
