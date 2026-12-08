@@ -1,7 +1,8 @@
 import * as XLSX from 'xlsx'
 import { describe, expect, it } from 'vitest'
 import type { MonthlySummary } from '@/shared/utils/monthly-summary'
-import { buildMonthlySummaryWorkbook, monthlySummaryExportFilename } from './monthly-summary-export'
+import { buildMonthlyClassTuitionWorkbook, buildMonthlySummaryWorkbook, monthlyClassTuitionExportBaseName, monthlySummaryExportFilename } from './monthly-summary-export'
+import { buildMonthlyClassTuitionImageData } from './monthly-class-tuition-image'
 import { buildMonthlyStaffPayWorkbook, monthlyStaffPayWorkbookFilename } from './monthly-staff-pay-export'
 
 const summary: MonthlySummary = {
@@ -128,6 +129,26 @@ describe('monthly summary Excel export', () => {
 
   it('uses a month-specific, filesystem-safe filename', () => {
     expect(monthlySummaryExportFilename('2026-11')).toBe('tong-ket-thang-2026-11.xlsx')
+  })
+
+  it('exports a class tuition workbook and PNG data with matching student fee details', () => {
+    const adjustedSummary: MonthlySummary = {
+      ...summary,
+      studentFees: summary.studentFees.map((fee) => ({ ...fee, adjustmentAmount: -5000, adjustmentReason: 'QA điều chỉnh theo buổi nghỉ' })),
+    }
+    const workbook = buildMonthlyClassTuitionWorkbook(adjustedSummary, 'qa-class-1', XLSX)
+    const workbookRows = sheetRows(workbook, 'Học phí')
+    const image = buildMonthlyClassTuitionImageData(adjustedSummary, 'qa-class-1')
+
+    expect(workbookRows[9]?.slice(0, 2)).toEqual(['Giá mỗi buổi', 250000])
+    expect(workbookRows[18]).toContain(-5000)
+    expect(workbookRows[18]).toContain('QA điều chỉnh theo buổi nghỉ')
+    expect(monthlyClassTuitionExportBaseName('QA-MATH', '2026-11')).toBe('hoc-phi-lop-qa-math-2026-11')
+    expect(image.filename).toBe('hoc-phi-lop-qa-math-2026-11.png')
+    expect(image.totals.map((item) => item.label)).toEqual(['Phải thu', 'Đã thu', 'Còn lại'])
+    expect(image.students[0]?.fields.find((item) => item.label === 'Phụ thu/giảm')?.value).toBe('−5.000 ₫')
+    expect(image.students[0]?.adjustmentReason).toBe('QA điều chỉnh theo buổi nghỉ')
+    expect(image.students[0]?.fields.map((item) => item.label)).toContain('Buổi được bù')
   })
 
   it('exports the staff calendar, per-person salary and per-class salary detail as dedicated sheets', () => {

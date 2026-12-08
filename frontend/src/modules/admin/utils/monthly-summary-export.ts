@@ -1,5 +1,12 @@
 import { getBusinessDateKey } from '@/shared/utils/session-calendar'
-import { summarizeMonthlyExpenses, summarizeMonthlyFinancialEstimate, type MonthlyFinanceEntry, type MonthlySummary } from '@/shared/utils/monthly-summary'
+import {
+  summarizeMonthlyExpenses,
+  summarizeMonthlyFinancialEstimate,
+  type MonthlyFinanceEntry,
+  type MonthlySummary,
+  type MonthlySummaryStudentFee,
+  type MonthlySummaryTuitionClass,
+} from '@/shared/utils/monthly-summary'
 
 const CURRENCY_FORMAT = '#,##0 "₫"'
 const PERCENT_FORMAT = '0.0%'
@@ -7,6 +14,14 @@ const SCORE_FORMAT = '0.0'
 
 type ExportCell = string | number | null | undefined
 type CellFormat = { row: number; column: number; numberFormat: string }
+
+export interface MonthlyClassTuitionReport {
+  monthKey: string
+  classRow: MonthlySummaryTuitionClass
+  billingModel: 'MONTHLY' | 'CLASS_SESSION'
+  scheduleIsProvisional: boolean
+  students: MonthlySummaryStudentFee[]
+}
 
 function one<T>(value: T | T[] | null | undefined): T | null {
   return Array.isArray(value) ? value[0] ?? null : value ?? null
@@ -361,23 +376,33 @@ export function monthlySummaryExportFilename(monthKey: string): string {
   return `tong-ket-thang-${monthKey}.xlsx`
 }
 
-function createClassTuitionRows(summary: MonthlySummary, classId: string): { rows: ExportCell[][]; formats: CellFormat[]; classCode: string } {
+export function getMonthlyClassTuitionReport(summary: MonthlySummary, classId: string): MonthlyClassTuitionReport {
   const classRow = summary.tuitionClasses.find((row) => row.id === classId)
   if (!classRow) throw new Error('Không tìm thấy lớp trong báo cáo học phí đã tải.')
-  const studentRows = summary.studentFees.filter((row) => row.classId === classId)
-  const billingModel = summary.monthKey >= '2026-11' ? 'Theo buổi' : 'Theo tháng'
-  const scheduleIsProvisional = classRow.collectionMode === 'PREPAID' && !classRow.scheduleConfirmed
+  return {
+    monthKey: summary.monthKey,
+    classRow,
+    billingModel: summary.monthKey >= '2026-11' ? 'CLASS_SESSION' : 'MONTHLY',
+    scheduleIsProvisional: classRow.collectionMode === 'PREPAID' && !classRow.scheduleConfirmed,
+    students: summary.studentFees.filter((row) => row.classId === classId),
+  }
+}
+
+function createClassTuitionRows(summary: MonthlySummary, classId: string): { rows: ExportCell[][]; formats: CellFormat[]; classCode: string } {
+  const report = getMonthlyClassTuitionReport(summary, classId)
+  const { classRow, students: studentRows, billingModel, scheduleIsProvisional } = report
+  const billingModelLabel = billingModel === 'CLASS_SESSION' ? 'Theo buổi' : 'Theo tháng'
   const rows: ExportCell[][] = [
     ['BÁO CÁO HỌC PHÍ THEO LỚP'],
     ['Mã lớp', classRow.code || ''],
     ['Lớp', classRow.name],
     ['Tháng tính học phí', summary.monthKey],
-    ['Mô hình tính', billingModel],
+    ['Mô hình tính', billingModelLabel],
     ['Phương thức thu', collectionModeLabel(classRow.collectionMode)],
     ['Kỳ dịch vụ', classRow.serviceMonthKey],
     ['Số học sinh hoạt động', classRow.activeStudentCount],
     ['Số buổi dịch vụ', classRow.sessionCount],
-    ['Giá mỗi buổi', billingModel === 'Theo buổi' ? classRow.sessionFee : null],
+    ['Giá mỗi buổi', billingModel === 'CLASS_SESSION' ? classRow.sessionFee : null],
     ['Lịch thu trước', scheduleIsProvisional ? 'Chưa chốt' : classRow.collectionMode === 'PREPAID' ? 'Đã chốt' : 'Không áp dụng'],
     ['Tạm tính thu trước', scheduleIsProvisional ? classRow.provisionalAmount : null],
     ['Phải thu', classRow.amountDue],
@@ -408,10 +433,14 @@ function createClassTuitionRows(summary: MonthlySummary, classId: string): { row
   return { rows, formats, classCode: classRow.code || classRow.name }
 }
 
-export function monthlyClassTuitionExportFilename(classCode: string, monthKey: string): string {
+export function monthlyClassTuitionExportBaseName(classCode: string, monthKey: string): string {
   const safeClassCode = classCode.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/giu, 'd')
     .toLocaleLowerCase('vi').replace(/[^a-z0-9]+/gu, '-').replace(/^-|-$/gu, '') || 'lop'
-  return `hoc-phi-lop-${safeClassCode}-${monthKey}.xlsx`
+  return `hoc-phi-lop-${safeClassCode}-${monthKey}`
+}
+
+export function monthlyClassTuitionExportFilename(classCode: string, monthKey: string): string {
+  return `${monthlyClassTuitionExportBaseName(classCode, monthKey)}.xlsx`
 }
 
 export function buildMonthlyClassTuitionWorkbook(summary: MonthlySummary, classId: string, xlsx: typeof import('xlsx')): import('xlsx').WorkBook {
@@ -451,7 +480,6 @@ export async function downloadMonthlySummaryWorkbook(summary: MonthlySummary): P
 export async function downloadMonthlyClassTuitionWorkbook(summary: MonthlySummary, classId: string): Promise<void> {
   const xlsx = await import('xlsx')
   const workbook = buildMonthlyClassTuitionWorkbook(summary, classId, xlsx)
-  const classRow = summary.tuitionClasses.find((row) => row.id === classId)
-  if (!classRow) throw new Error('Không tìm thấy lớp trong báo cáo học phí đã tải.')
-  xlsx.writeFileXLSX(workbook, monthlyClassTuitionExportFilename(classRow.code || classRow.name, summary.monthKey))
+  const report = getMonthlyClassTuitionReport(summary, classId)
+  xlsx.writeFileXLSX(workbook, monthlyClassTuitionExportFilename(report.classRow.code || report.classRow.name, summary.monthKey))
 }

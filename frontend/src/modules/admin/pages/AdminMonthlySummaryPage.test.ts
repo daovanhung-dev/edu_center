@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   getMonthlyFinanceSummary: vi.fn(),
   getMonthlySummary: vi.fn(),
   downloadMonthlyClassTuitionWorkbook: vi.fn(),
+  downloadMonthlyClassTuitionPng: vi.fn(),
   downloadMonthlySummaryWorkbook: vi.fn(),
   applyMonthlyFinanceBatch: vi.fn(),
   copyPreviousMonthlyFinanceRates: vi.fn(),
@@ -29,6 +30,9 @@ vi.mock('@/services/data-queries', () => ({
 vi.mock('@/modules/admin/utils/monthly-summary-export', () => ({
   downloadMonthlyClassTuitionWorkbook: mocks.downloadMonthlyClassTuitionWorkbook,
   downloadMonthlySummaryWorkbook: mocks.downloadMonthlySummaryWorkbook,
+}))
+vi.mock('@/modules/admin/utils/monthly-class-tuition-image', () => ({
+  downloadMonthlyClassTuitionPng: mocks.downloadMonthlyClassTuitionPng,
 }))
 vi.mock('@/modules/admin/utils/monthly-staff-pay-export', () => ({
   downloadMonthlyStaffPayPng: mocks.downloadMonthlyStaffPayPng,
@@ -144,6 +148,8 @@ describe('AdminMonthlySummaryPage child screens', () => {
     mocks.getMonthlyLearningSummary.mockReset().mockImplementation(async (monthKey: string) => summary(monthKey))
     mocks.getMonthlyFinanceSummary.mockReset().mockImplementation(async (monthKey: string) => summary(monthKey))
     mocks.getMonthlySummary.mockReset().mockImplementation(async (monthKey: string) => summary(monthKey))
+    mocks.downloadMonthlyClassTuitionWorkbook.mockReset().mockResolvedValue(undefined)
+    mocks.downloadMonthlyClassTuitionPng.mockReset().mockResolvedValue(undefined)
     mocks.downloadMonthlySummaryWorkbook.mockReset().mockResolvedValue(undefined)
     mocks.downloadMonthlyStaffPayPng.mockReset().mockResolvedValue(undefined)
     mocks.downloadMonthlyStaffPayWorkbook.mockReset().mockResolvedValue(undefined)
@@ -226,6 +232,31 @@ describe('AdminMonthlySummaryPage child screens', () => {
     expect(wrapper.text()).toContain('500.000')
     expect(mocks.applyMonthlyFinanceBatch).not.toHaveBeenCalled()
     expect(mocks.createMonthlyFinanceEntry).not.toHaveBeenCalled()
+  })
+
+  it('exports a fresh full tuition report for the selected class as a PNG image', async () => {
+    setRoute(monthlySummaryPaths.tuition)
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await wrapper.get('[aria-label="Xuất ảnh PNG học phí lớp QA-MATH"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.getMonthlySummary).toHaveBeenCalledWith('2026-11')
+    expect(mocks.downloadMonthlyClassTuitionPng).toHaveBeenCalledWith(summary('2026-11'), 'qa-class-1')
+    expect(wrapper.text()).toContain('Đã tạo ảnh PNG học phí lớp QA-MATH tháng 2026-11.')
+  })
+
+  it('reports PNG tuition export errors without claiming that an image was created', async () => {
+    setRoute(monthlySummaryPaths.tuition)
+    mocks.downloadMonthlyClassTuitionPng.mockRejectedValueOnce(new Error('QA PNG export failure'))
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await wrapper.get('[aria-label="Xuất ảnh PNG học phí lớp QA-MATH"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Không xuất được ảnh PNG học phí lớp. Vui lòng thử lại hoặc tải Excel.')
   })
 
   it('shows a fresh-load failure without changing financial records', async () => {

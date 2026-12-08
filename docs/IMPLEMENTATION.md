@@ -42,7 +42,7 @@ Giáo viên được phân công gửi một yêu cầu chấm công sau khi bu�
 
 Migration `0069_monthly_finance_summary.sql` thêm các bảng `monthly_finance_student_rates`, `monthly_finance_staff_rates` và `monthly_finance_entries` cho học phí tháng, mức lương buổi theo lớp/nhân sự và sổ thu chi. RLS chỉ cho Admin/ROOT_ADMIN đọc; không cấp ghi trực tiếp từ Data API. Edge Function `admin-monthly-finance` kiểm tra role và ghi mức, sao chép mức tháng, thanh toán từng phần, khoản thủ công hoặc archive khoản đã nhập trong transaction PostgreSQL cùng audit. Function không gọi RPC. Các khoản đã archive không còn tính vào số đã thu/trả; lịch sử giao dịch vẫn được giữ.
 
-Migration `0075_monthly_tuition_student_adjustments.sql` thêm bảng điều chỉnh học phí có dấu và lý do theo học sinh/lớp/tháng, chỉ đọc qua RLS `ACADEMIC_VIEW`; ghi/xóa và audit chạy trong `admin-monthly-finance`. Điều chỉnh tham gia tính phải thu và thanh toán; điều chỉnh bằng 0 xóa cấu hình, không xóa giao dịch. Màn Học phí cho nhập điều chỉnh trong cùng lô với các mức/giảm giá/thanh toán và có nút xuất Excel ở từng lớp.
+Migration `0075_monthly_tuition_student_adjustments.sql` thêm bảng điều chỉnh học phí có dấu và lý do theo học sinh/lớp/tháng, chỉ đọc qua RLS `ACADEMIC_VIEW`; ghi/xóa và audit chạy trong `admin-monthly-finance`. Điều chỉnh tham gia tính phải thu và thanh toán; điều chỉnh bằng 0 xóa cấu hình, không xóa giao dịch. Màn Học phí cho nhập điều chỉnh trong cùng lô với các mức/giảm giá/thanh toán và xuất báo cáo Excel hoặc ảnh PNG đầy đủ cho từng lớp.
 
 ## Quyền và dữ liệu lưu trữ
 

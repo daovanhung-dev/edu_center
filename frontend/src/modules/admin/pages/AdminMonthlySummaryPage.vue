@@ -20,6 +20,7 @@ import { getMonthlyFinanceSummary, getMonthlyLearningSummary, getMonthlySummary 
 import type { AttendanceStatus, SessionStatus } from '@/shared/types/domain'
 import type { MonthlyFinanceEntry, MonthlySummary, MonthlySummaryPerformance, MonthlySummaryStaffPay, MonthlySummaryStaffSession, MonthlySummaryStudentFee } from '@/shared/utils/monthly-summary'
 import { downloadMonthlyClassTuitionWorkbook, downloadMonthlySummaryWorkbook } from '@/modules/admin/utils/monthly-summary-export'
+import { downloadMonthlyClassTuitionPng } from '@/modules/admin/utils/monthly-class-tuition-image'
 import { downloadMonthlyStaffPayPng, downloadMonthlyStaffPayWorkbook, type MonthlyStaffPayView } from '@/modules/admin/utils/monthly-staff-pay-export'
 import { groupMonthlyStaffCalendar, groupMonthlyStaffPays } from '@/modules/admin/utils/monthly-staff-pay'
 import { normalizeAppError } from '@/shared/utils/errors'
@@ -83,6 +84,7 @@ const summary = ref<MonthlySummary | null>(null)
 const loading = ref(false)
 const exportBusy = ref(false)
 const tuitionClassExportBusy = ref('')
+const tuitionClassPngBusy = ref('')
 const staffWorkbookBusy = ref(false)
 const staffPngBusy = ref(false)
 const staffPayView = ref<MonthlyStaffPayView>('calendar')
@@ -93,7 +95,7 @@ const errorMessage = ref('')
 const actionMessage = ref('')
 const actionError = ref(false)
 const actionBusy = ref(false)
-const reportBusy = computed(() => actionBusy.value || exportBusy.value || tuitionClassExportBusy.value !== '' || staffWorkbookBusy.value || staffPngBusy.value)
+const reportBusy = computed(() => actionBusy.value || exportBusy.value || tuitionClassExportBusy.value !== '' || tuitionClassPngBusy.value !== '' || staffWorkbookBusy.value || staffPngBusy.value)
 const paymentDate = ref(defaultDateForMonth(selectedMonth.value))
 const paymentMethod = ref<MonthlyFinancePaymentMethod>('CASH')
 const studentRateDrafts = reactive<Record<string, string>>({})
@@ -646,6 +648,25 @@ async function exportTuitionClassWorkbook(classId: string) {
     actionError.value = true
   } finally {
     tuitionClassExportBusy.value = ''
+  }
+}
+
+async function exportTuitionClassPng(classId: string) {
+  if (!summary.value || reportBusy.value || hasPendingBatchDrafts.value || loading.value) return
+  const monthKey = selectedMonth.value
+  tuitionClassPngBusy.value = classId
+  actionMessage.value = ''
+  actionError.value = false
+  try {
+    const savedSummary = await getMonthlySummary(monthKey)
+    await downloadMonthlyClassTuitionPng(savedSummary, classId)
+    const classRow = savedSummary.tuitionClasses.find((row) => row.id === classId)
+    actionMessage.value = `Đã tạo ảnh PNG học phí lớp ${classRow?.code || classRow?.name || ''} tháng ${monthKey}.`
+  } catch (error) {
+    actionMessage.value = normalizeAppError(error, 'Không xuất được ảnh PNG học phí lớp. Vui lòng thử lại hoặc tải Excel.').message
+    actionError.value = true
+  } finally {
+    tuitionClassPngBusy.value = ''
   }
 }
 
@@ -1394,9 +1415,14 @@ onBeforeUnmount(() => { requestVersion += 1 })
                 <span class="monthly-summary-tuition-class__amount"><strong>{{ formatMoney(classRow.amountPaid) }} / {{ usesClassSessionTuition && classRow.sessionFee === null ? 'Chưa nhập giá' : formatMoney(usesClassSessionTuition && classRow.collectionMode === 'PREPAID' && !classRow.scheduleConfirmed ? classRow.provisionalAmount : classRow.amountDue) }}</strong><small>{{ usesClassSessionTuition && classRow.collectionMode === 'PREPAID' && !classRow.scheduleConfirmed ? 'Đã thu / Tạm tính' : 'Đã thu / Tổng học phí' }}</small></span>
                 <AppIcon name="chevron" :class="{ 'monthly-summary-tuition-class__chevron--open': expandedTuitionClasses.includes(classRow.id) }" class="monthly-summary-tuition-class__chevron" :size="18" />
               </button>
-              <button class="btn btn-sm btn-outline-primary monthly-summary-tuition-class__export" type="button" :aria-label="`Xuất Excel học phí lớp ${classRow.code || classRow.name}`" :disabled="reportBusy || hasPendingBatchDrafts || loading" @click="exportTuitionClassWorkbook(classRow.id)">
-                {{ tuitionClassExportBusy === classRow.id ? 'Đang xuất…' : 'Xuất Excel' }}
-              </button>
+              <div class="monthly-summary-tuition-class__exports">
+                <button class="btn btn-sm btn-outline-primary monthly-summary-tuition-class__export" type="button" :aria-label="`Xuất Excel học phí lớp ${classRow.code || classRow.name}`" :disabled="reportBusy || hasPendingBatchDrafts || loading" @click="exportTuitionClassWorkbook(classRow.id)">
+                  {{ tuitionClassExportBusy === classRow.id ? 'Đang xuất…' : 'Xuất Excel' }}
+                </button>
+                <button class="btn btn-sm btn-outline-primary monthly-summary-tuition-class__export" type="button" :aria-label="`Xuất ảnh PNG học phí lớp ${classRow.code || classRow.name}`" :disabled="reportBusy || hasPendingBatchDrafts || loading" @click="exportTuitionClassPng(classRow.id)">
+                  {{ tuitionClassPngBusy === classRow.id ? 'Đang tạo ảnh…' : 'Xuất ảnh' }}
+                </button>
+              </div>
             </div>
             <div v-if="expandedTuitionClasses.includes(classRow.id)" :id="`tuition-details-${classRow.id}`" class="monthly-summary-tuition-class__details">
               <div v-if="usesClassSessionTuition" class="monthly-summary-class-tuition-controls">
@@ -1588,7 +1614,8 @@ onBeforeUnmount(() => { requestVersion += 1 })
 .monthly-summary-tuition-class__header { display: flex; align-items: stretch; background: #f8fbfa; }
 .monthly-summary-tuition-class__summary { display: grid; flex: 1; min-width: 0; grid-template-columns: minmax(0, 1fr) auto auto; gap: 16px; align-items: center; border: 0; padding: 14px 16px; color: var(--color-text); background: #f8fbfa; text-align: left; }
 .monthly-summary-tuition-class__summary:hover { background: #f1f8f5; }
-.monthly-summary-tuition-class__export { flex: 0 0 auto; align-self: center; margin: 8px 12px 8px 0; white-space: nowrap; }
+.monthly-summary-tuition-class__exports { display: flex; flex: 0 0 auto; align-items: center; gap: 6px; margin: 8px 12px 8px 0; }
+.monthly-summary-tuition-class__export { flex: 0 0 auto; white-space: nowrap; }
 .monthly-summary-tuition-class__name, .monthly-summary-tuition-class__amount { display: grid; gap: 3px; }
 .monthly-summary-tuition-class__name strong, .monthly-summary-tuition-class__amount strong { font-size: 13px; }
 .monthly-summary-tuition-class__name small, .monthly-summary-tuition-class__amount small { color: var(--color-text-secondary); font-size: 11px; }
@@ -1678,7 +1705,7 @@ onBeforeUnmount(() => { requestVersion += 1 })
 @media (max-width: 767.98px) {
   .monthly-summary-page { gap: 13px; }.monthly-summary-controls { width: 100%; }.monthly-summary-controls__input { min-width: 0; flex: 1; }.monthly-summary-controls__refresh { padding-inline: 10px; }.monthly-summary-controls__export { flex: 1; }
   .monthly-summary-session-card, .monthly-summary-panel { border-radius: 15px; padding: 16px; }.monthly-summary-status-grid { gap: 8px; }.monthly-summary-status { grid-template-columns: auto 1fr auto; gap: 6px; padding: 11px 9px; }.monthly-summary-status__label { font-size: 11px; }
-  .monthly-summary-section-heading { align-items: flex-start; flex-direction: column; }.monthly-summary-section-actions { width: 100%; justify-content: flex-start; }.monthly-summary-section-actions .btn { flex: 1; white-space: nowrap; font-size: 11px; }.monthly-summary-class-tuition-controls { grid-template-columns: 1fr; }.monthly-summary-tuition-class__summary { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 12px; }.monthly-summary-tuition-class__amount { grid-column: 1; grid-row: 2; }.monthly-summary-tuition-class__chevron { grid-column: 2; grid-row: 1 / span 2; }.monthly-summary-tuition-class__export { margin: 7px 8px 7px 0; padding-inline: 8px; font-size: 10px; }.monthly-summary-prepaid-status { align-items: flex-start; flex-direction: column; }
+  .monthly-summary-section-heading { align-items: flex-start; flex-direction: column; }.monthly-summary-section-actions { width: 100%; justify-content: flex-start; }.monthly-summary-section-actions .btn { flex: 1; white-space: nowrap; font-size: 11px; }.monthly-summary-class-tuition-controls { grid-template-columns: 1fr; }.monthly-summary-tuition-class__header { flex-wrap: wrap; }.monthly-summary-tuition-class__summary { flex: 1 1 100%; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 12px; }.monthly-summary-tuition-class__amount { grid-column: 1; grid-row: 2; }.monthly-summary-tuition-class__chevron { grid-column: 2; grid-row: 1 / span 2; }.monthly-summary-tuition-class__exports { width: 100%; margin: 0; padding: 0 8px 8px; }.monthly-summary-tuition-class__export { flex: 1 1 0; padding-inline: 8px; font-size: 10px; }.monthly-summary-prepaid-status { align-items: flex-start; flex-direction: column; }
   .monthly-summary-navigation { grid-template-columns: 1fr; gap: 10px; }.monthly-summary-navigation__group { max-width: none; }
   .monthly-summary-staff-exports { width: 100%; justify-content: flex-start; }.monthly-summary-staff-exports .btn { flex: 1; }.monthly-summary-staff-person__summary { grid-template-columns: 1fr 1fr; gap: 10px; }.monthly-summary-staff-person__name { grid-column: 1 / -1; }.monthly-summary-staff-person__toggle { justify-self: end; }
   .monthly-summary-student-filters { grid-template-columns: 1fr; }.monthly-summary-cash-grid, .monthly-summary-cash-grid--three, .monthly-summary-cash-grid--five { grid-template-columns: repeat(2, minmax(0, 1fr)); }.monthly-summary-entry-form__grid { grid-template-columns: 1fr 1fr; }.monthly-summary-entry-form__description { grid-column: span 2; }

@@ -121,6 +121,7 @@
 | frontend/src/modules/admin/pages/StudentsPage.vue | Frontend / Admin | Vue SFC | Danh sách/quản lý học sinh và trạng thái tài khoản. |
 | frontend/src/modules/admin/utils/month-week-schedule-import.test.ts | Frontend / Admin | TypeScript | Test hồi quy cho month week schedule import trong cùng thư mục; xem file source cạnh bên để biết phạm vi chính xác. |
 | frontend/src/modules/admin/utils/month-week-schedule-import.ts | Frontend / Admin | TypeScript | Tiện ích nghiệp vụ Admin: month week schedule import. |
+| frontend/src/modules/admin/utils/monthly-class-tuition-image.ts | Frontend / Admin | TypeScript | Tiện ích nghiệp vụ Admin: monthly class tuition image. |
 | frontend/src/modules/admin/utils/monthly-staff-pay-export.ts | Frontend / Admin | TypeScript | Tiện ích nghiệp vụ Admin: monthly staff pay export. |
 | frontend/src/modules/admin/utils/monthly-staff-pay.ts | Frontend / Admin | TypeScript | Tiện ích nghiệp vụ Admin: monthly staff pay. |
 | frontend/src/modules/admin/utils/monthly-summary-export.test.ts | Frontend / Admin | TypeScript | Test hồi quy cho monthly summary export trong cùng thư mục; xem file source cạnh bên để biết phạm vi chính xác. |
@@ -420,4 +421,4 @@
 | supabase/tests/student_future_session_roster_sync.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra student future session roster sync bằng fixture database cô lập. |
 | supabase/tests/timesheet_workflow.test.sql | Supabase / kiểm thử SQL | SQL | SQL/pgTAP kiểm tra timesheet workflow bằng fixture database cô lập. |
 
-Tổng: 413 đường dẫn có trong inventory.
+Tổng: 414 đường dẫn có trong inventory.
